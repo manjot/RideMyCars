@@ -48,14 +48,17 @@ void main() async {
   } catch (e) {
     debugPrint('Firebase init: $e');
   }
-  try {
-    await LocalNotificationService.instance.initialize(
-      onSelectNotification: _handleNotificationPayload,
-    );
-  } catch (e) {
-    debugPrint('LocalNotificationService init error: $e');
-  }
   runApp(const RideMyCarsRiderApp());
+
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    try {
+      await LocalNotificationService.instance.initialize(
+        onSelectNotification: _handleNotificationPayload,
+      );
+    } catch (e) {
+      debugPrint('LocalNotificationService init error: $e');
+    }
+  });
 }
 
 class RideMyCarsRiderApp extends StatelessWidget {
