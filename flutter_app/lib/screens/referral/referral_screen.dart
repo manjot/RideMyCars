@@ -135,7 +135,7 @@ class _ReferralScreenState extends State<ReferralScreen> {
   }
 
   String _getShareMessage(String code) {
-    return 'Join RideMyCars using my referral code $code to get exclusive discounts on executive rides and premium car rentals! Download the app: https://www.ridemycars.com';
+    return 'Join RideMyCars using my referral code $code to get exclusive discounts on executive rides and premium car rentals!\n\niOS: https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434\nAndroid: https://play.google.com/store/apps/details?id=com.ridemycars.app';
   }
 
   Future<void> _shareViaWhatsApp(String code) async {

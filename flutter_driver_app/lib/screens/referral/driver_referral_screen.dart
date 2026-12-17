@@ -134,7 +134,7 @@ class _DriverReferralScreenState extends State<DriverReferralScreen> {
   }
 
   String _getShareMessage(String code) {
-    return 'Drive & Earn with RideMyCars! Enjoy competitive fares, fast weekly payouts, and premium chauffeur perks. Sign up with my referral code $code: https://www.ridemycars.com';
+    return 'Drive & Earn with RideMyCars! Enjoy competitive fares, fast weekly payouts, and premium chauffeur perks. Sign up with my referral code $code!\n\niOS: https://apps.apple.com/us/app/ridemycars-driver-partner/id6811314036\nAndroid: https://play.google.com/store/apps/details?id=com.ridemycars.driver';
   }
 
   Future<void> _shareViaWhatsApp(String code) async {

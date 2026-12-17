@@ -62,6 +62,12 @@ class ApiConstants {
 
   // Support & Disputes
   static const String supportTickets = '/support/tickets';
+
+  // Official Store Links
+  static const String driverIosStoreUrl = 'https://apps.apple.com/us/app/ridemycars-driver-partner/id6811314036';
+  static const String driverAndroidStoreUrl = 'https://play.google.com/store/apps/details?id=com.ridemycars.driver';
+  static const String riderIosStoreUrl = 'https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434';
+  static const String riderAndroidStoreUrl = 'https://play.google.com/store/apps/details?id=com.ridemycars.app';
 }
 
 

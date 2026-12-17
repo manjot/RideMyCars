@@ -3743,37 +3743,31 @@ Route::get('/download', function () {
     return redirect('/apps', 301);
 })->name('apps.download');
 
-Route::get('/download/rider', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-})->name('download.rider');
+$resolveStoreRedirect = function (string $appType, ?string $forcePlatform = null) {
+    $ua = strtolower((string) request()->userAgent());
+    $isIos = $forcePlatform === 'ios' || ($forcePlatform === null && preg_match('/iphone|ipad|ipod/', $ua));
+    if ($appType === 'driver') {
+        return $isIos
+            ? site_setting('driver.ios_url', 'https://apps.apple.com/us/app/ridemycars-driver-partner/id6811314036')
+            : site_setting('driver.android_url', 'https://play.google.com/store/apps/details?id=com.ridemycars.driver');
+    }
+    return $isIos
+        ? site_setting('rider.ios_url', 'https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434')
+        : site_setting('rider.android_url', 'https://play.google.com/store/apps/details?id=com.ridemycars.app');
+};
 
-Route::get('/download/customer', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-});
-
-Route::get('/download/user', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-});
-
-Route::get('/download/app', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-});
-
-Route::get('/download/driver', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.driver');
-})->name('download.driver');
-
-Route::get('/app/rider', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-});
-
-Route::get('/app/customer', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.app');
-});
-
-Route::get('/app/driver', function () {
-    return redirect('https://play.google.com/store/apps/details?id=com.ridemycars.driver');
-});
+Route::get('/download/rider', fn () => redirect($resolveStoreRedirect('rider')))->name('download.rider');
+Route::get('/download/rider/ios', fn () => redirect($resolveStoreRedirect('rider', 'ios')))->name('download.rider.ios');
+Route::get('/download/rider/android', fn () => redirect($resolveStoreRedirect('rider', 'android')))->name('download.rider.android');
+Route::get('/download/customer', fn () => redirect($resolveStoreRedirect('rider')));
+Route::get('/download/user', fn () => redirect($resolveStoreRedirect('rider')));
+Route::get('/download/app', fn () => redirect($resolveStoreRedirect('rider')));
+Route::get('/download/driver', fn () => redirect($resolveStoreRedirect('driver')))->name('download.driver');
+Route::get('/download/driver/ios', fn () => redirect($resolveStoreRedirect('driver', 'ios')))->name('download.driver.ios');
+Route::get('/download/driver/android', fn () => redirect($resolveStoreRedirect('driver', 'android')))->name('download.driver.android');
+Route::get('/app/rider', fn () => redirect($resolveStoreRedirect('rider')));
+Route::get('/app/customer', fn () => redirect($resolveStoreRedirect('rider')));
+Route::get('/app/driver', fn () => redirect($resolveStoreRedirect('driver')));
 
 // Canonical URL Redirects (301 Permanent) for duplicate aliases
 $canonicalRedirects = [
@@ -4081,10 +4075,13 @@ Route::get('/api-sync-deploy', function (\Illuminate\Http\Request $request) {
             // Purge PayPal configuration from database
             \Illuminate\Support\Facades\DB::table('settings')->where('key', 'like', 'payment.paypal%')->delete();
 
-            // Sync official Google Play store links
+            // Sync official Apple App Store & Google Play store links
             $appLinkSettings = [
+                'app.ios_link' => ['value' => 'https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434', 'label' => 'App - iOS Download Link (Customer)'],
                 'app.android_link' => ['value' => 'https://play.google.com/store/apps/details?id=com.ridemycars.app', 'label' => 'App - Android Download Link (Customer)'],
+                'rider.ios_url' => ['value' => 'https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434', 'label' => 'Customer App - Apple iOS URL'],
                 'rider.android_url' => ['value' => 'https://play.google.com/store/apps/details?id=com.ridemycars.app', 'label' => 'Customer App - Google Play URL'],
+                'driver.ios_url' => ['value' => 'https://apps.apple.com/us/app/ridemycars-driver-partner/id6811314036', 'label' => 'Driver App - Apple iOS URL'],
                 'driver.android_url' => ['value' => 'https://play.google.com/store/apps/details?id=com.ridemycars.driver', 'label' => 'Driver App - Google Play URL'],
             ];
             foreach ($appLinkSettings as $sKey => $sVal) {

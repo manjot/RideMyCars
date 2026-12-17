@@ -1397,7 +1397,7 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2 pt-4 border-t border-gray-100 dark:border-white/10">
-                            <a href="{{ site_setting('rider.ios_url', 'https://apps.apple.com/app/ridemycars/id123456789') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold transition-all shadow-sm">
+                            <a href="{{ site_setting('rider.ios_url', 'https://apps.apple.com/us/app/ridemycars-cabs-rental-ride/id6811307434') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold transition-all shadow-sm">
                                 <span>App Store</span>
                             </a>
                             <a href="{{ site_setting('rider.android_url', 'https://play.google.com/store/apps/details?id=com.ridemycars.app') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-amber-500 hover:bg-amber-600 text-gray-950 font-black rounded-xl text-xs transition-all shadow-md">
@@ -1471,7 +1471,7 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2 pt-4 border-t border-gray-100 dark:border-white/10">
-                            <a href="{{ site_setting('driver.ios_url', 'https://apps.apple.com/app/ridemycars-driver/id987654321') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold transition-all shadow-sm">
+                            <a href="{{ site_setting('driver.ios_url', 'https://apps.apple.com/us/app/ridemycars-driver-partner/id6811314036') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold transition-all shadow-sm">
                                 <span>App Store</span>
                             </a>
                             <a href="{{ site_setting('driver.android_url', 'https://play.google.com/store/apps/details?id=com.ridemycars.driver') }}" target="_blank" rel="noopener" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs transition-all shadow-md">
