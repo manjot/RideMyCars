@@ -287,10 +287,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
-				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				A1B2C3D4E5F6000100000001 /* incoming_order_ringtone.mp3 in Resources */,
 				A1B2C3D4E5F6000100000002 /* incoming_order_ringtone.wav in Resources */,
 				A1B2C3D4E5F6000100000003 /* notification.mp3 in Resources */,
