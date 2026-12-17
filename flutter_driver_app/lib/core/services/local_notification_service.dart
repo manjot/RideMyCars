@@ -24,12 +24,19 @@ class LocalNotificationService {
   static const String incomingOrderChannelDesc =
       'Loud lock-screen ringtone alerts for new ride, delivery, and chauffeur orders';
 
+  static const String announcementChannelId = 'ridemycars_driver_announcements';
+  static const String announcementChannelName = 'Broadcasts, Support & Trip Alerts';
+  static const String announcementChannelDesc =
+      'Admin announcements, support ticket replies, vehicle updates, and rider cancellations';
+
   static const int incomingOrderNotificationId = 999111;
 
   final Set<int> _displayedNotificationIds = <int>{};
   String? _lastAlertedOrderKey;
   bool _initialized = false;
   VoidCallback? onOrderPushReceived;
+  VoidCallback? onRideCancelledPushReceived;
+  Function(String?)? onNotificationTap;
 
   bool isDriverSwitchOnline = false;
   bool isActiveChauffeurSwitchOnline = false;
@@ -44,6 +51,22 @@ class LocalNotificationService {
       isDriverOnline: isDriverOnline,
       isChauffeurOnline: isChauffeurOnline,
     );
+  }
+
+  bool isOrderAlertType(String? orderType, {String? title}) {
+    final t = (orderType ?? '').toLowerCase().trim();
+    final lowerTitle = (title ?? '').toLowerCase();
+    return t == 'ride_assignment' ||
+        t == 'new_ride_request' ||
+        t == 'driver_hiring_assigned' ||
+        t == 'driver_booking' ||
+        t == 'package_delivery_assigned' ||
+        t == 'backup_ride_assigned' ||
+        t == 'backup_ride_request' ||
+        t == 'delivery_request' ||
+        lowerTitle.contains('new ride request') ||
+        lowerTitle.contains('new chauffeur request') ||
+        lowerTitle.contains('new parcel delivery');
   }
 
   /// Checks whether an order request notification (Ride/Delivery vs Driver Hire/Chauffeur)
@@ -93,6 +116,8 @@ class LocalNotificationService {
         onDidReceiveNotificationResponse: (NotificationResponse response) {
           if (onSelectNotification != null) {
             onSelectNotification(response.payload);
+          } else {
+            onNotificationTap?.call(response.payload);
           }
         },
       );
@@ -126,8 +151,20 @@ class LocalNotificationService {
           showBadge: true,
         );
 
+        const AndroidNotificationChannel announcementChannel =
+            AndroidNotificationChannel(
+          announcementChannelId,
+          announcementChannelName,
+          description: announcementChannelDesc,
+          importance: Importance.high,
+          playSound: true,
+          enableVibration: true,
+          showBadge: true,
+        );
+
         await androidPlugin?.createNotificationChannel(channel);
         await androidPlugin?.createNotificationChannel(incomingOrderChannel);
+        await androidPlugin?.createNotificationChannel(announcementChannel);
 
         // Request runtime permissions for Android 13+ / 14+
         await androidPlugin?.requestNotificationsPermission();
@@ -187,7 +224,6 @@ class LocalNotificationService {
     'courier_en_route',
     'courier_arrived',
     'package_picked_up',
-    'delivery_cancelled',
     'delivery_completed',
   };
 
@@ -212,18 +248,8 @@ class LocalNotificationService {
         final body = message.notification?.body ??
             message.data['message'] ??
             message.data['body'] ??
-            'New ride request received.';
-        final isOrderAlert = type == 'ride_assignment' ||
-            type == 'new_ride_request' ||
-            type == 'driver_hiring_assigned' ||
-            type == 'driver_booking' ||
-            type == 'package_delivery_assigned' ||
-            type == 'backup_ride_assigned' ||
-            type == 'backup_ride_request' ||
-            type == 'delivery_request' ||
-            title.toLowerCase().contains('new ride request') ||
-            title.toLowerCase().contains('new chauffeur request') ||
-            title.toLowerCase().contains('new parcel delivery');
+            'New notification received.';
+        final isOrderAlert = isOrderAlertType(type, title: title);
 
         if (isOrderAlert) {
           if (!isOrderTypeAllowed(type, title: title)) {
@@ -249,14 +275,36 @@ class LocalNotificationService {
             body: body,
           );
           onOrderPushReceived?.call();
+        } else if (type == 'ride_cancelled' || type == 'delivery_cancelled' || type == 'cancelled') {
+          cancelIncomingOrderAlert();
+          SoundService.instance.stopRingtone();
+          onRideCancelledPushReceived?.call();
+          final id = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          showAnnouncementNotification(id: id, title: title, body: body, payload: '/notifications', force: true);
+        } else if (type == 'admin_broadcast' ||
+            type == 'announcement' ||
+            type == 'support_update' ||
+            type == 'vehicle_category_updated') {
+          final id = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          showAnnouncementNotification(id: id, title: title, body: body, payload: '/notifications', force: true);
         } else {
           final id = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-          showNotification(id: id, title: title, body: body, force: true);
+          showNotification(id: id, title: title, body: body, payload: '/notifications', force: true);
         }
       });
 
       FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-        onOrderPushReceived?.call();
+        final type = (message.data['type'] ?? '').toString().toLowerCase();
+        if (type == 'admin_broadcast' ||
+            type == 'announcement' ||
+            type == 'support_update' ||
+            type == 'vehicle_category_updated') {
+          onNotificationTap?.call('/notifications');
+        } else if (type == 'ride_cancelled' || type == 'delivery_cancelled') {
+          onRideCancelledPushReceived?.call();
+        } else {
+          onOrderPushReceived?.call();
+        }
       });
     } catch (e) {
       debugPrint('[Driver FCM] listener init skipped/failed: $e');
@@ -425,6 +473,58 @@ class LocalNotificationService {
     } catch (e) {
       debugPrint(
           '[LocalNotificationService] Driver error showing notification: $e');
+    }
+  }
+
+  Future<void> showAnnouncementNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+    bool force = false,
+  }) async {
+    try {
+      if (!force && _displayedNotificationIds.contains(id)) {
+        return;
+      }
+      _displayedNotificationIds.add(id);
+
+      const AndroidNotificationDetails androidDetails =
+          AndroidNotificationDetails(
+        announcementChannelId,
+        announcementChannelName,
+        channelDescription: announcementChannelDesc,
+        importance: Importance.high,
+        priority: Priority.high,
+        ticker: 'RideMyCars Driver Alert',
+        playSound: true,
+        enableVibration: true,
+        icon: '@mipmap/launcher_icon',
+        visibility: NotificationVisibility.public,
+        category: AndroidNotificationCategory.message,
+      );
+
+      const NotificationDetails platformDetails = NotificationDetails(
+        android: androidDetails,
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBanner: true,
+          presentList: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      );
+
+      await _notificationsPlugin.show(
+        id,
+        title,
+        body,
+        platformDetails,
+        payload: payload ?? '/notifications',
+      );
+    } catch (e) {
+      debugPrint(
+          '[LocalNotificationService] Driver error showing announcement notification: $e');
     }
   }
 

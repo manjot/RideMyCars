@@ -43,9 +43,18 @@ class ApiConstants {
   static const String driverActiveRides = '/driver/active-rides';
   static const String driverEarnings = '/driver/earnings';
 
-  // Notifications
+  // Notifications & FCM
+  static const String fcmToken = '/fcm-token';
   static const String notifications = '/notifications';
   static const String notificationsMarkRead = '/notifications/mark-read';
+
+  // Support / Disputes & Claims
+  static const String supportTickets = '/support/tickets';
+
+  // Pre-Ride Payment Gate Endpoints
+  static const String authorizenetPreAuth = '/payment/authorizenet/pre-authorize';
+  static const String momoPreAuth = '/payment/momo/pre-authorize';
+  static const String momoVerify = '/payment/momo/verify';
 
   // Delivery
   static const String deliveryCategories = '/delivery/categories';

@@ -30,6 +30,14 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _hasNotifiedThresholdWarning = false;
   bool _hasNotifiedLockWarning = false;
   String _professionalBadgeLabel = 'Driver (Document Verification Pending)';
+  String? _vehicleCategory;
+  String? _approvedVehicleCategory;
+  String _vehicleCategoryLabel = 'Economy';
+  String _vehiclePhotosStatus = 'pending';
+  bool _isIncomingDialogOpen = false;
+  Map<String, dynamic>? _lastRiderCancellation;
+  final Set<String> _notifiedCancelledKeys = <String>{};
+  final Set<String> _locallyEndedKeys = <String>{};
   String? _errorMessage;
   double? _currentLat;
   double? _currentLng;
@@ -60,6 +68,32 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   int? get commissionDaysRemaining => _commissionDaysRemaining;
   String? get commissionWarningMessage => _commissionWarningMessage;
   String get professionalBadgeLabel => _professionalBadgeLabel;
+  String? get vehicleCategory => _vehicleCategory;
+  String? get approvedVehicleCategory => _approvedVehicleCategory;
+  String get vehicleCategoryLabel => _vehicleCategoryLabel;
+  String get vehiclePhotosStatus => _vehiclePhotosStatus;
+  bool get isIncomingDialogOpen => _isIncomingDialogOpen;
+  Map<String, dynamic>? get lastRiderCancellation => _lastRiderCancellation;
+
+  void setIncomingDialogOpen(bool open) {
+    _isIncomingDialogOpen = open;
+  }
+
+  void clearRiderCancellation() {
+    _lastRiderCancellation = null;
+    notifyListeners();
+  }
+
+  String _tripKey(dynamic id, dynamic type) {
+    final cleanType = (type ?? 'ride').toString().toLowerCase().trim();
+    final normType = cleanType.contains('delivery')
+        ? 'package_delivery'
+        : (cleanType.contains('booking') || cleanType.contains('chauffeur') || cleanType.contains('hire')
+            ? 'driver_booking'
+            : 'ride');
+    return '$normType:${id?.toString() ?? ''}';
+  }
+
   String? get errorMessage => _errorMessage;
   double? get currentLat => _currentLat;
   double? get currentLng => _currentLng;
@@ -76,10 +110,15 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
       _observerRegistered = true;
     }
     LocalNotificationService.instance.onOrderPushReceived = () {
-      if (_isOnline || _activeChauffeurOnline) {
+      if (_isOnline || _activeChauffeurOnline || _activeRides.isNotEmpty) {
         pollPendingRequests();
         fetchActiveRides();
       }
+    };
+    LocalNotificationService.instance.onRideCancelledPushReceived = () {
+      SoundService.instance.stopRingtone();
+      pollPendingRequests();
+      fetchActiveRides();
     };
     checkAvailabilityAndInit();
     fetchEarnings();
@@ -92,10 +131,12 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (_isOnline || _activeChauffeurOnline) {
-        SoundService.instance.setOnlineKeepAlive(true);
-        _syncNativeOrderAlertService(true);
-        pollPendingRequests();
+      if (_isOnline || _activeChauffeurOnline || _activeRides.isNotEmpty) {
+        if (_isOnline || _activeChauffeurOnline) {
+          SoundService.instance.setOnlineKeepAlive(true);
+          _syncNativeOrderAlertService(true);
+          pollPendingRequests();
+        }
         fetchActiveRides();
       }
     } else if (state == AppLifecycleState.paused ||
@@ -127,6 +168,14 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
           _isCommissionLocked = profile['is_commission_locked'] == true || profile['commission_locked'] == true || profile['commission_locked'] == 1;
           _commissionDaysRemaining = (profile['commission_days_remaining'] as num?)?.toInt();
           _commissionWarningMessage = profile['commission_warning_message']?.toString();
+          _vehicleCategory = profile['vehicle_category']?.toString();
+          _approvedVehicleCategory = profile['approved_vehicle_category']?.toString();
+          _vehicleCategoryLabel = (profile['vehicle_category_label'] ??
+                  profile['approved_vehicle_category'] ??
+                  profile['vehicle_category'] ??
+                  'Economy')
+              .toString();
+          _vehiclePhotosStatus = (profile['vehicle_photos_status'] ?? 'pending').toString();
 
           if (_commissionWalletBalance >= 100 && !_hasNotifiedThresholdWarning) {
             _hasNotifiedThresholdWarning = true;
@@ -145,6 +194,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
             _professionalBadgeLabel = _isDriverDocsVerified ? 'Verified Professional Driver' : 'Driver (Document Verification Pending)';
           }
           final available = profile['is_available'] == true || profile['is_available'] == 1 || profile['is_available'] == '1';
+          final hasActiveTrip = _activeRides.isNotEmpty || res.data['active_ride'] != null;
           if (_isCommissionLocked) {
             _isOnline = false;
             _activeChauffeurOnline = false;
@@ -157,13 +207,15 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
               );
             }
           } else {
-            _isOnline = _isLive && available;
+            // Keep driver online & dispatch loop active while on an ongoing trip so nearby queued offers
+            // AND real-time rider cancellations continue to be received.
+            _isOnline = _isLive && (available || hasActiveTrip);
           }
           LocalNotificationService.instance.updateSwitchStates(
             isDriverOnline: _isOnline,
             isChauffeurOnline: _activeChauffeurOnline,
           );
-          if (_isOnline || _activeChauffeurOnline) {
+          if (_isOnline || _activeChauffeurOnline || hasActiveTrip) {
             _startDispatchLoop();
             notifyListeners();
             return;
@@ -777,25 +829,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('Error polling verifications: $e');
       }
 
-      // 3. Fetch active rides continuously
-      try {
-        final activeRes = await _dio.get(ApiConstants.driverActiveRides).timeout(const Duration(seconds: 4));
-        if (activeRes.statusCode == 200) {
-          final List list = (activeRes.data is Map ? (activeRes.data['rides'] ?? activeRes.data['data']) : (activeRes.data is List ? activeRes.data : [])) ?? [];
-          final mapped = list
-              .map((e) => Map<String, dynamic>.from(e))
-              .where((r) => r['status'] != 'completed' && r['status'] != 'delivered' && r['status'] != 'cancelled')
-              .toList();
-          if (mapped.isNotEmpty) {
-            _activeRides = mapped;
-          } else {
-            _activeRides = [];
-            _lastAcceptedRide = null;
-          }
-        }
-      } catch (e) {
-        debugPrint('Error polling active rides: $e');
-      }
+      // 3. Fetch active rides continuously via canonical sorted fetcher + rider cancellation detector
+      await fetchActiveRides();
 
       if (_pendingRequests.isEmpty && _pendingVerifications.isEmpty && SoundService.instance.isRinging) {
         SoundService.instance.stopRingtone();
@@ -988,11 +1023,19 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
             }
             _lastAcceptedRide = acceptedRide;
 
-            // Preserve ongoing trip at index 0 if one is already in progress/motion
-            final hasOngoingTrip = _activeRides.any((r) =>
-                ['in_progress', 'started', 'arrived', 'en_route', 'driver_assigned'].contains(r['status']));
+            // Preserve ongoing trip at index 0 if one is already accepted or in progress
+            final hasOngoingTrip = _activeRides.any((r) => [
+                  'in_progress',
+                  'started',
+                  'arrived',
+                  'en_route',
+                  'driver_assigned',
+                  'accepted',
+                  'confirmed',
+                ].contains(r['status']?.toString()));
 
-            _activeRides.removeWhere((r) => r['id']?.toString() == acceptedRide!['id']?.toString());
+            final acceptedKey = _tripKey(acceptedRide['id'], acceptedRide['type']);
+            _activeRides.removeWhere((r) => _tripKey(r['id'], r['type']) == acceptedKey);
             if (hasOngoingTrip) {
               acceptedRide['is_queued'] = true;
               _activeRides.add(acceptedRide);
@@ -1086,6 +1129,11 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
 
+      // Mark locally ended so fetchActiveRides never misattributes driver's own cancellation to rider
+      if (rideId > 0) {
+        _locallyEndedKeys.add(_tripKey(rideId, type ?? 'ride'));
+      }
+
       // Always reliably clean up locally so the driver dashboard updates immediately
       _activeRides.removeWhere((r) {
         final rIdStr = (r['id'] ?? r['ride_id'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
@@ -1128,6 +1176,7 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> fetchActiveRides() async {
     try {
+      final previousActive = List<Map<String, dynamic>>.from(_activeRides);
       final res = await _dio.get(ApiConstants.driverActiveRides).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 && (res.data['success'] == true || res.data is List || res.data['rides'] != null)) {
         final List list = (res.data is Map ? (res.data['rides'] ?? res.data['data']) : (res.data is List ? res.data : [])) ?? [];
@@ -1156,6 +1205,53 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
           return priority(a['status']).compareTo(priority(b['status']));
         });
+
+        // Detect rider-initiated cancellations returned explicitly by backend
+        final List recentCancelled = (res.data is Map && res.data['recent_cancelled'] is List)
+            ? res.data['recent_cancelled'] as List
+            : const [];
+        for (final rawItem in recentCancelled) {
+          if (rawItem is! Map) continue;
+          final c = Map<String, dynamic>.from(rawItem);
+          final key = _tripKey(c['id'] ?? c['ride_id'], c['type'] ?? 'ride');
+          if (!_locallyEndedKeys.contains(key) && !_notifiedCancelledKeys.contains(key)) {
+            _notifiedCancelledKeys.add(key);
+            SoundService.instance.stopRingtone();
+            _lastRiderCancellation = {
+              ...c,
+              'reason': (c['reason']?.toString().isNotEmpty == true)
+                  ? c['reason'].toString()
+                  : 'Ride request was cancelled by the rider.',
+            };
+            LocalNotificationService.instance.showStatusNotification(
+              id: 88200 + ((int.tryParse((c['id'] ?? '0').toString()) ?? 0) % 1000),
+              title: 'Ride Cancelled by Rider',
+              body: _lastRiderCancellation!['reason'].toString(),
+            );
+          }
+        }
+
+        // Fallback detection: if an active trip vanished without driver ending it locally
+        final newKeys = mapped.map((r) => _tripKey(r['id'] ?? r['ride_id'], r['type'])).toSet();
+        for (final prev in previousActive) {
+          final prevKey = _tripKey(prev['id'] ?? prev['ride_id'], prev['type']);
+          if (!newKeys.contains(prevKey) &&
+              !_locallyEndedKeys.contains(prevKey) &&
+              !_notifiedCancelledKeys.contains(prevKey)) {
+            _notifiedCancelledKeys.add(prevKey);
+            SoundService.instance.stopRingtone();
+            _lastRiderCancellation = {
+              'id': prev['id'] ?? prev['ride_id'],
+              'type': prev['type'] ?? 'ride',
+              'status': 'cancelled',
+              'cancelled_by': 'rider',
+              'pickup_location': prev['pickup_location'],
+              'dropoff_location': prev['dropoff_location'],
+              'reason': 'Ride request was cancelled by the rider.',
+            };
+          }
+        }
+
         if (mapped.isNotEmpty) {
           _activeRides = mapped;
         } else {
@@ -1210,7 +1306,8 @@ class DriverProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       if (res != null && (res.statusCode == 200 || res.statusCode == 201) && (res.data['success'] == true || res.data['status'] != null)) {
         if (newStatus == 'completed' || newStatus == 'delivered' || newStatus == 'cancelled') {
-          _activeRides.removeWhere((r) => int.tryParse(r['id']?.toString() ?? '0') == rideId);
+          _locallyEndedKeys.add(_tripKey(rideId, type ?? 'ride'));
+          _activeRides.removeWhere((r) => int.tryParse(r['id']?.toString() ?? '0') == rideId && (type == null || _tripKey(r['id'], r['type']) == _tripKey(rideId, type)));
           if (_lastAcceptedRide != null && int.tryParse(_lastAcceptedRide!['id']?.toString() ?? '0') == rideId) {
             _lastAcceptedRide = null;
           }

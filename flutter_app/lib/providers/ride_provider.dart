@@ -13,9 +13,12 @@ class RideProvider extends ChangeNotifier {
   Map<String, dynamic>? _cancellationNotification;
   bool _isBooking = false;
   String? _errorMessage;
-  String _selectedVehicle = 'standard';
+  String _selectedVehicle = 'economy';
   bool _backupChauffeurEnabled = false;
   Timer? _ridePollTimer;
+  int _pollVersion = 0;
+  int _consecutiveNullPolls = 0;
+  final Set<int> _dismissedCancelledRideIds = <int>{};
 
   // Dynamic Categories & Dynamic Pricing
   List<RideCategoryModel> _rideCategories = [];
@@ -161,19 +164,32 @@ class RideProvider extends ChangeNotifier {
   }
 
   Future<void> fetchActiveRide() async {
+    final int requestVersion = _pollVersion;
     try {
       final res = await _dio.get(ApiConstants.activeRide);
+      // Discard stale in-flight poll responses superseded by a newer booking or cancellation
+      if (requestVersion != _pollVersion) return;
+
       if (res.statusCode == 200 && res.data['success'] == true) {
         final r = res.data['ride'];
-
         final notif = res.data['notification'] is Map ? Map<String, dynamic>.from(res.data['notification']) : null;
+        final int? currentActiveId = int.tryParse(_activeRide?['id']?.toString() ?? '');
+        final int? returnedRideId = r is Map ? int.tryParse(r['id']?.toString() ?? '') : null;
 
         if (r != null && r['status'] == 'completed') {
+          _consecutiveNullPolls = 0;
+          if (returnedRideId != null && _dismissedCancelledRideIds.contains(returnedRideId)) {
+            return;
+          }
+          if (currentActiveId != null && returnedRideId != null && returnedRideId != currentActiveId) {
+            return;
+          }
           _cancellationNotification = notif ?? {
             'type': 'ride_completed',
             'title': 'Ride Completed',
             'message': 'Your trip has ended successfully. Thank you for riding with RideMyCars!',
           };
+          if (returnedRideId != null) _dismissedCancelledRideIds.add(returnedRideId);
           _activeRide = null;
           stopActiveRidePolling();
           notifyListeners();
@@ -181,6 +197,28 @@ class RideProvider extends ChangeNotifier {
         }
 
         if (r != null && r['status'] == 'cancelled') {
+          _consecutiveNullPolls = 0;
+          final cancelledBy = (r['cancelled_by'] ?? '').toString().toLowerCase();
+          final reasonLower = (r['cancellation_reason'] ?? notif?['message'] ?? '').toString().toLowerCase();
+          final isRiderSelfCancel = cancelledBy == 'rider' ||
+              reasonLower.contains('cancelled by customer') ||
+              reasonLower.contains('cancelled by user') ||
+              reasonLower.contains('cancelled by rider');
+
+          // CRITICAL FIX: Never show a false/boomerang "Ride Canceled" dialog for:
+          // (1) a ride ID we already dismissed/cancelled,
+          // (2) a rider-initiated self-cancellation,
+          // (3) a different/older ride ID than the currently active ride,
+          // (4) a stale cancelled ride when no active ride was being tracked.
+          if (isRiderSelfCancel ||
+              (returnedRideId != null && _dismissedCancelledRideIds.contains(returnedRideId)) ||
+              (currentActiveId == null) ||
+              (returnedRideId != null && returnedRideId != currentActiveId)) {
+            if (returnedRideId != null) _dismissedCancelledRideIds.add(returnedRideId);
+            return;
+          }
+
+          _dismissedCancelledRideIds.add(returnedRideId ?? currentActiveId);
           _cancellationNotification = notif ?? {
             'type': 'ride_cancelled',
             'title': 'Ride Canceled',
@@ -194,10 +232,15 @@ class RideProvider extends ChangeNotifier {
 
         final newRide = r != null ? Map<String, dynamic>.from(r) : null;
         if (_activeRide != null && newRide == null) {
+          _consecutiveNullPolls++;
+          // Transient-null protection across ALL active statuses (pending, accepted, en_route, arrived):
+          // Never fabricate a false cancellation on a single flaky/transient null poll response!
+          if (notif == null && _consecutiveNullPolls < 3) {
+            return;
+          }
+
           final lastStatus = _activeRide?['status']?.toString();
           if (lastStatus == 'pending' && notif == null) {
-            // Issue 11 guard: If the pending ride still has remaining waiting time and no explicit cancellation notification was sent,
-            // do not falsely cancel the ride on a transient null response!
             bool stillWithinWaitingWindow = false;
             final expStr = _activeRide?['expires_at']?.toString();
             if (expStr != null && expStr.isNotEmpty) {
@@ -218,14 +261,12 @@ class RideProvider extends ChangeNotifier {
               'title': 'Ride Completed',
               'message': 'Your trip has ended successfully. Thank you for riding with RideMyCars!',
             };
-          } else {
-            _cancellationNotification = notif ?? {
-              'type': 'ride_cancelled',
-              'title': 'Ride Canceled',
-              'message': 'Ride Canceled',
-            };
+          } else if (notif != null) {
+            _cancellationNotification = notif;
           }
           stopActiveRidePolling();
+        } else if (newRide != null) {
+          _consecutiveNullPolls = 0;
         }
 
         _activeRide = newRide;
@@ -261,12 +302,17 @@ class RideProvider extends ChangeNotifier {
   }) async {
     _isBooking = true;
     _errorMessage = null;
+    _cancellationNotification = null;
+    _consecutiveNullPolls = 0;
+    _pollVersion++;
+    stopActiveRidePolling();
     notifyListeners();
 
     try {
       final actualDist = distanceKm ?? _estimatedDistanceKm ?? 10.0;
       final actualDur = durationMinutes ?? _estimatedDurationMinutes ?? 15;
       final actualVehicleType = _selectedCategory?.name ?? _selectedCategory?.slug ?? _selectedVehicle;
+      final actualCategorySlug = _selectedCategory?.slug ?? _selectedCategory?.categoryKey ?? _selectedVehicle;
 
       final res = await _dio.post(ApiConstants.rides, data: {
         'pickup_location': pickupLocation,
@@ -276,6 +322,7 @@ class RideProvider extends ChangeNotifier {
         'dropoff_lat': dropoffLat,
         'dropoff_lng': dropoffLng,
         'vehicle_type': actualVehicleType,
+        'vehicle_category': actualCategorySlug,
         'payment_method': paymentMethod,
         'distance_km': actualDist,
         'duration_minutes': actualDur,
@@ -294,7 +341,19 @@ class RideProvider extends ChangeNotifier {
       });
 
       if ((res.statusCode == 200 || res.statusCode == 201) && res.data['success'] == true) {
+        if (res.data['requires_payment_hold'] == true) {
+          _errorMessage = res.data['message']?.toString() ?? 'Please complete payment before requesting a ride.';
+          _isBooking = false;
+          notifyListeners();
+          return false;
+        }
+        _cancellationNotification = null;
+        _consecutiveNullPolls = 0;
         _activeRide = Map<String, dynamic>.from(res.data['ride']);
+        final newRideId = int.tryParse(_activeRide?['id']?.toString() ?? '');
+        if (newRideId != null) {
+          _dismissedCancelledRideIds.remove(newRideId);
+        }
         startActiveRidePolling();
         _isBooking = false;
         notifyListeners();
@@ -352,10 +411,21 @@ class RideProvider extends ChangeNotifier {
   }
 
   Future<bool> cancelRide(int rideId) async {
+    _dismissedCancelledRideIds.add(rideId);
+    _pollVersion++;
+    stopActiveRidePolling();
     try {
-      final res = await _dio.post(ApiConstants.rideCancel(rideId));
+      final res = await _dio.post(
+        ApiConstants.rideCancel(rideId),
+        data: {
+          'reason': 'Ride request was cancelled by customer.',
+          'cancelled_by': 'rider',
+        },
+      );
       if (res.statusCode == 200 && res.data['success'] == true) {
         _activeRide = null;
+        _cancellationNotification = null;
+        _consecutiveNullPolls = 0;
         notifyListeners();
         return true;
       }

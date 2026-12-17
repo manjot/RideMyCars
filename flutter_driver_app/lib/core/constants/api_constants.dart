@@ -59,6 +59,9 @@ class ApiConstants {
   // Emergency SOS & Trusted Contacts
   static const String emergencyContacts = '/emergency-contacts';
   static const String sosTrigger = '/sos/trigger';
+
+  // Support & Disputes
+  static const String supportTickets = '/support/tickets';
 }
 
 

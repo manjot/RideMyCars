@@ -40,7 +40,7 @@ class RideAssignmentService
         $rawMethod = strtolower((string)($ride->payment_method ?? ''));
         $isCashTrip = in_array($rawMethod, ['cash', 'cash_direct', 'cash_on_trip', 'cash_payment'], true) || str_contains($rawMethod, 'cash');
 
-        $allowedPaymentStatuses = ['hold', 'authorized', 'paid', 'pending_cash'];
+        $allowedPaymentStatuses = ['hold', 'authorized', 'authorized_hold', 'paid', 'pending_cash'];
         if ($isCashTrip) {
             $allowedPaymentStatuses[] = 'pending';
         }
@@ -81,21 +81,35 @@ class RideAssignmentService
             ->pluck('driver_id')
             ->toArray();
 
-        // 2. Exclude drivers currently on active rides
-        $busyDriverIds = Ride::whereIn('status', ['accepted', 'en_route', 'arrived', 'in_progress'])
+        // 2. Count active ongoing rides per driver:
+        //    - Drivers with >= 2 active/queued rides are excluded completely.
+        //    - Free drivers (0 active rides) are prioritized first.
+        //    - Drivers with 1 active ongoing ride (and is_live=true) can receive nearby queued next-trip offers if no free driver is available.
+        $activeCountsByDriver = Ride::whereIn('status', ['accepted', 'en_route', 'arrived', 'in_progress'])
             ->whereNotNull('driver_id')
-            ->pluck('driver_id')
+            ->selectRaw('driver_id, COUNT(*) as cnt')
+            ->groupBy('driver_id')
+            ->pluck('cnt', 'driver_id')
             ->toArray();
+
+        $fullyBusyDriverIds = array_keys(array_filter($activeCountsByDriver, fn ($cnt) => (int) $cnt >= 2));
 
         $allExcluded = array_values(array_unique(array_merge(
             $excludedDriverIds,
-            $busyDriverIds,
+            $fullyBusyDriverIds,
             $ride->rider_id ? [(int) $ride->rider_id] : []
         )));
 
-        // 3. Get all online and live (active) drivers (strictly driver/chauffeur accounts, never the rider)
-        $query = DriverProfile::where('is_available', true)
-            ->where('is_live', true)
+        // 3. Get all live (active) drivers (both free is_available=true and busy-on-1-trip drivers)
+        DriverProfile::ensureVehicleVerificationColumnsExist();
+        $query = DriverProfile::where('is_live', true)
+            ->where(function ($availQ) use ($activeCountsByDriver) {
+                $availQ->where('is_available', true);
+                $singleTripDriverIds = array_keys(array_filter($activeCountsByDriver, fn ($cnt) => (int) $cnt === 1));
+                if (!empty($singleTripDriverIds)) {
+                    $availQ->orWhereIn('user_id', $singleTripDriverIds);
+                }
+            })
             ->whereNotIn('user_id', $allExcluded)
             ->whereHas('user', function ($uq) {
                 $uq->whereIn('role', ['driver', 'chauffeur']);
@@ -169,13 +183,17 @@ class RideAssignmentService
             $maxRadius = 10.0;
         }
 
-        // Filter drivers strictly within 10 km in the same country
-        $chosenDriver = $onlineDrivers->map(function ($driver) use ($pickupLat, $pickupLng) {
+        // Normalize requested ride vehicle category for strict category matching
+        $requestedCategory = DriverProfile::normalizeVehicleCategory($ride->vehicle_type);
+
+        // Filter drivers strictly within 10 km in the same country AND matching the selected vehicle category
+        $chosenDriver = $onlineDrivers->map(function ($driver) use ($pickupLat, $pickupLng, $activeCountsByDriver) {
             $dist = self::haversineDistance($pickupLat, $pickupLng, $driver->current_lat, $driver->current_lng);
             $driver->distance_km = $dist;
+            $driver->active_ride_count = (int) ($activeCountsByDriver[$driver->user_id] ?? 0);
             return $driver;
         })
-        ->filter(function ($d) use ($maxRadius, $rideCountry) {
+        ->filter(function ($d) use ($maxRadius, $rideCountry, $requestedCategory) {
             // Must have valid GPS coordinates
             if (is_null($d->current_lat) || is_null($d->current_lng)) {
                 return false;
@@ -193,10 +211,23 @@ class RideAssignmentService
                 return false;
             }
 
+            // Strict Vehicle Category Matching:
+            // When rider selected a vehicle category (e.g. Economy, Standard/Comfort, Luxury SUV),
+            // ONLY dispatch to drivers whose approved/assigned vehicle category matches!
+            if (!empty($requestedCategory)) {
+                $driverCategory = $d->effective_vehicle_category;
+                if ($driverCategory !== $requestedCategory) {
+                    return false;
+                }
+            }
+
             // Must be within strict 10.0 km radius
             return $d->distance_km <= $maxRadius;
         })
-        ->sortBy('distance_km')
+        ->sortBy(function ($d) {
+            // Always prioritize free drivers (active_ride_count == 0) ahead of drivers finishing a trip, then closest distance
+            return sprintf('%d_%010.3f', $d->active_ride_count, $d->distance_km);
+        })
         ->first();
 
         if (!$chosenDriver) {

@@ -34,6 +34,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.play_circle_fill_rounded;
       case 'completed':
         return Icons.flag_rounded;
+      case 'admin_broadcast':
+      case 'announcement':
+        return Icons.campaign_rounded;
+      case 'support_update':
+      case 'dispute_update':
+        return Icons.support_agent_rounded;
+      case 'ride_cancelled':
+      case 'cancelled':
+      case 'delivery_cancelled':
+        return Icons.cancel_rounded;
       case 'login':
         return Icons.person_rounded;
       default:
@@ -48,6 +58,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case 'arrived': return AppColors.warning;
       case 'in_progress': return AppColors.success;
       case 'completed': return AppColors.primary;
+      case 'admin_broadcast':
+      case 'announcement':
+        return AppColors.primary;
+      case 'support_update':
+      case 'dispute_update':
+        return AppColors.info;
+      case 'ride_cancelled':
+      case 'cancelled':
+      case 'delivery_cancelled':
+        return AppColors.danger;
       case 'login': return AppColors.purple;
       default: return AppColors.primary;
     }
@@ -175,16 +195,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   final currencyCode = Provider.of<CountryProvider>(context, listen: false).currencyCode.isNotEmpty
                       ? Provider.of<CountryProvider>(context, listen: false).currencyCode
                       : 'GHS';
-                  final message = rawMessage
-                      .replaceAllMapped(RegExp(r'\$([0-9]+(?:\.[0-9]+)?)'), (m) {
-                        final val = double.tryParse(m.group(1) ?? '0') ?? 0;
-                        return '$currencyCode ${val.round()}';
-                      })
-                      .replaceAllMapped(RegExp(r'\b(GHS|NGN|KES|ZAR|USD|EUR|GBP|CAD)\s*([0-9]+\.[0-9]+)'), (m) {
-                        final code = m.group(1) ?? currencyCode;
-                        final val = double.tryParse(m.group(2) ?? '0') ?? 0;
-                        return '$code ${val.round()}';
-                      });
+                  final isBroadcast = type == 'admin_broadcast' || type == 'announcement' || type == 'support_update';
+                  final message = isBroadcast
+                      ? rawMessage
+                      : rawMessage
+                          .replaceAllMapped(RegExp(r'\$([0-9]+(?:\.[0-9]+)?)'), (m) {
+                            final val = double.tryParse(m.group(1) ?? '0') ?? 0;
+                            return '$currencyCode ${val.round()}';
+                          })
+                          .replaceAllMapped(RegExp(r'\b(GHS|NGN|KES|ZAR|USD|EUR|GBP|CAD)\s*([0-9]+\.[0-9]+)'), (m) {
+                            final code = m.group(1) ?? currencyCode;
+                            final val = double.tryParse(m.group(2) ?? '0') ?? 0;
+                            return '$code ${val.round()}';
+                          });
                   final timeAgo = n['time_ago'] ?? '';
                   final notifId = n['id'] is num ? (n['id'] as num).toInt() : int.tryParse(n['id']?.toString() ?? '0') ?? 0;
 

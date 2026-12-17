@@ -40,7 +40,6 @@ class NotificationProvider extends ChangeNotifier {
     'courier_en_route',
     'courier_arrived',
     'package_picked_up',
-    'delivery_cancelled',
     'delivery_completed',
   };
 
@@ -126,11 +125,32 @@ class NotificationProvider extends ChangeNotifier {
                   }
                   LocalNotificationService.instance.onOrderPushReceived?.call();
                 } else {
-                  LocalNotificationService.instance.showNotification(
-                    id: nId,
-                    title: title,
-                    body: body,
-                  );
+                  final nType = (n['type'] ?? '').toString().toLowerCase();
+                  if (nType == 'ride_cancelled' || nType == 'delivery_cancelled') {
+                    LocalNotificationService.instance.onRideCancelledPushReceived?.call();
+                    LocalNotificationService.instance.showAnnouncementNotification(
+                      id: nId,
+                      title: title,
+                      body: body,
+                      payload: '/notifications',
+                    );
+                  } else if (nType == 'admin_broadcast' ||
+                      nType == 'announcement' ||
+                      nType == 'support_update' ||
+                      nType == 'vehicle_category_updated') {
+                    LocalNotificationService.instance.showAnnouncementNotification(
+                      id: nId,
+                      title: title,
+                      body: body,
+                      payload: '/notifications',
+                    );
+                  } else {
+                    LocalNotificationService.instance.showNotification(
+                      id: nId,
+                      title: title,
+                      body: body,
+                    );
+                  }
                 }
               }
             }

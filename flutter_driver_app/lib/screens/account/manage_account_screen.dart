@@ -960,7 +960,31 @@ class _ManageAccountScreenState extends State<ManageAccountScreen> {
 
                   _buildInfoTile(Icons.email_outlined, 'Registered Email', email),
                   const SizedBox(height: 10),
-                  _buildInfoTile(Icons.directions_car_outlined, 'Assigned Vehicle', 'Standard Executive Sedan'),
+                  _buildInfoTile(
+                    Icons.directions_car_outlined,
+                    'Assigned Vehicle Category',
+                    () {
+                      final approved = (_driverProfile?['approved_vehicle_category'] ??
+                              _verificationData?['verifications']?['vehicle_certificates']?['approved_vehicle_category'])
+                          ?.toString()
+                          .trim();
+                      final label = (_driverProfile?['vehicle_category_label'] ??
+                              _verificationData?['verifications']?['vehicle_certificates']?['vehicle_category_label'])
+                          ?.toString()
+                          .trim();
+                      final requested = (_driverProfile?['vehicle_category'] ??
+                              _verificationData?['verifications']?['vehicle_certificates']?['vehicle_category'])
+                          ?.toString()
+                          .trim();
+                      if (approved != null && approved.isNotEmpty) {
+                        return '${label != null && label.isNotEmpty ? label : approved.toUpperCase()} (Admin Approved)';
+                      }
+                      if (requested != null && requested.isNotEmpty) {
+                        return '${label != null && label.isNotEmpty ? label : requested.toUpperCase()} (Pending Admin Review)';
+                      }
+                      return 'Not Assigned Yet — Submit Vehicle Verification';
+                    }(),
+                  ),
                   const SizedBox(height: 24),
 
                   // Referral Program Card

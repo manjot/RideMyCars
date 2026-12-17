@@ -84,6 +84,48 @@ class DriverProfileResource extends Resource
                             ->numeric(),
                     ])->columns(2),
 
+                Forms\Components\Section::make('Vehicle Category & Photos Verification (Interior & Exterior)')
+                    ->description('Driver-selected vehicle category and interior/exterior photos. Admins can review photos and assign the final approved vehicle category.')
+                    ->schema([
+                        Forms\Components\Select::make('vehicle_category')
+                            ->label('Driver Requested Category')
+                            ->options(DriverProfile::VEHICLE_CATEGORIES)
+                            ->placeholder('Not selected yet'),
+                        Forms\Components\Select::make('approved_vehicle_category')
+                            ->label('Admin Approved / Assigned Category')
+                            ->options(DriverProfile::VEHICLE_CATEGORIES)
+                            ->helperText('Ride requests for this category will only be dispatched to drivers assigned here.')
+                            ->placeholder('Unassigned'),
+                        Forms\Components\Select::make('vehicle_photos_status')
+                            ->label('Vehicle Photos & Category Status')
+                            ->options([
+                                'pending' => 'Pending / Not Submitted',
+                                'submitted' => 'Submitted (Awaiting Review)',
+                                'under_review' => 'Under Review',
+                                'approved' => 'Approved & Category Assigned',
+                                'rejected' => 'Rejected (Needs Re-upload)',
+                            ])
+                            ->default('pending'),
+                        Forms\Components\FileUpload::make('vehicle_interior_photo')
+                            ->label('Vehicle Interior Photo')
+                            ->image()
+                            ->disk('public')
+                            ->directory('driver_certificates/vehicle_photos')
+                            ->openable()
+                            ->downloadable(),
+                        Forms\Components\FileUpload::make('vehicle_exterior_photo')
+                            ->label('Vehicle Exterior Photo')
+                            ->image()
+                            ->disk('public')
+                            ->directory('driver_certificates/vehicle_photos')
+                            ->openable()
+                            ->downloadable(),
+                        Forms\Components\Textarea::make('vehicle_photos_rejection_reason')
+                            ->label('Vehicle Photos / Category Rejection Reason')
+                            ->placeholder('e.g. Exterior photo blurry, interior photo missing, or vehicle does not match selected category.')
+                            ->columnSpanFull(),
+                    ])->columns(3),
+
                 Forms\Components\Section::make('Vehicle Insurance Certificate Verification')
                     ->description('Driver-uploaded picture scan of Vehicle Insurance and admin approval/rejection.')
                     ->schema([
@@ -234,6 +276,29 @@ class DriverProfileResource extends Resource
                         'rejected' => 'danger',
                         default => 'gray',
                     }),
+                Tables\Columns\TextColumn::make('approved_vehicle_category')
+                    ->label('Assigned Category')
+                    ->badge()
+                    ->getStateUsing(function (DriverProfile $record): string {
+                        if (!empty($record->approved_vehicle_category)) {
+                            return DriverProfile::getCategoryDisplayLabel($record->approved_vehicle_category) ?? $record->approved_vehicle_category;
+                        }
+                        if (!empty($record->vehicle_category)) {
+                            return 'Requested: ' . (DriverProfile::getCategoryDisplayLabel($record->vehicle_category) ?? $record->vehicle_category);
+                        }
+                        return 'Unassigned';
+                    })
+                    ->color(fn (DriverProfile $record): string => !empty($record->approved_vehicle_category) ? 'success' : (!empty($record->vehicle_category) ? 'warning' : 'gray')),
+                Tables\Columns\TextColumn::make('vehicle_photos_status')
+                    ->label('Vehicle Photos')
+                    ->badge()
+                    ->default('pending')
+                    ->color(fn (?string $state): string => match ($state) {
+                        'approved' => 'success',
+                        'submitted', 'under_review' => 'warning',
+                        'rejected' => 'danger',
+                        default => 'gray',
+                    }),
                 Tables\Columns\TextColumn::make('vehicle_fitness_status')
                     ->label('Fitness (Roadworthy)')
                     ->badge()
@@ -294,6 +359,17 @@ class DriverProfileResource extends Resource
                     }),
                 Tables\Filters\TernaryFilter::make('is_live')
                     ->label('Live / Inactive Status'),
+                Tables\Filters\SelectFilter::make('approved_vehicle_category')
+                    ->label('Assigned Vehicle Category')
+                    ->options(DriverProfile::VEHICLE_CATEGORIES),
+                Tables\Filters\SelectFilter::make('vehicle_photos_status')
+                    ->label('Vehicle Photos Status')
+                    ->options([
+                        'submitted' => 'Submitted',
+                        'under_review' => 'Under Review',
+                        'approved' => 'Approved',
+                        'rejected' => 'Rejected',
+                    ]),
                 Tables\Filters\SelectFilter::make('vehicle_insurance_status')
                     ->options([
                         'submitted' => 'Submitted (Insurance)',
@@ -336,6 +412,79 @@ class DriverProfileResource extends Resource
                             'driver_live_toggled',
                             "Driver {$record->user?->name} live status set to " . ($record->is_live ? 'LIVE (ACTIVE)' : 'INACTIVE')
                         );
+                    }),
+
+                Tables\Actions\Action::make('reviewVehicleAndCategory')
+                    ->label('Review Vehicle & Category')
+                    ->icon('heroicon-o-truck')
+                    ->color(fn (DriverProfile $record) => $record->vehicle_photos_status === 'approved' && !empty($record->approved_vehicle_category) ? 'success' : 'warning')
+                    ->fillForm(fn (DriverProfile $record): array => [
+                        'approved_vehicle_category' => $record->approved_vehicle_category ?: $record->vehicle_category ?: 'economy',
+                        'vehicle_photos_status' => $record->vehicle_photos_status ?: 'approved',
+                        'vehicle_photos_rejection_reason' => $record->vehicle_photos_rejection_reason,
+                    ])
+                    ->form([
+                        Forms\Components\Placeholder::make('vehicle_photos_preview')
+                            ->label('Submitted Vehicle Interior & Exterior Photos')
+                            ->content(function (DriverProfile $record) {
+                                $requested = DriverProfile::getCategoryDisplayLabel($record->vehicle_category) ?? 'Not selected';
+                                $html = "<div class='mb-3 text-sm'><strong>Driver Requested Category:</strong> <span class='px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold'>{$requested}</span></div>";
+                                $html .= "<div style='display:grid; grid-template-columns:1fr 1fr; gap:12px;'>";
+                                if ($record->vehicle_interior_photo_url) {
+                                    $html .= "<div><div class='text-xs font-bold mb-1'>Interior Photo</div><a href='{$record->vehicle_interior_photo_url}' target='_blank' class='text-primary-600 underline text-xs'>Open Full Image ↗</a><img src='{$record->vehicle_interior_photo_url}' style='max-height:180px; width:100%; object-fit:cover; border-radius:8px; margin-top:4px;' alt='Interior'/></div>";
+                                } else {
+                                    $html .= "<div class='p-3 rounded bg-gray-100 text-xs text-gray-500'>No Interior Photo uploaded yet.</div>";
+                                }
+                                if ($record->vehicle_exterior_photo_url) {
+                                    $html .= "<div><div class='text-xs font-bold mb-1'>Exterior Photo</div><a href='{$record->vehicle_exterior_photo_url}' target='_blank' class='text-primary-600 underline text-xs'>Open Full Image ↗</a><img src='{$record->vehicle_exterior_photo_url}' style='max-height:180px; width:100%; object-fit:cover; border-radius:8px; margin-top:4px;' alt='Exterior'/></div>";
+                                } else {
+                                    $html .= "<div class='p-3 rounded bg-gray-100 text-xs text-gray-500'>No Exterior Photo uploaded yet.</div>";
+                                }
+                                $html .= '</div>';
+                                return new \Illuminate\Support\HtmlString($html);
+                            }),
+                        Forms\Components\Select::make('approved_vehicle_category')
+                            ->label('Assign Vehicle Category')
+                            ->options(DriverProfile::VEHICLE_CATEGORIES)
+                            ->required(),
+                        Forms\Components\Select::make('vehicle_photos_status')
+                            ->label('Approval Decision')
+                            ->options([
+                                'approved' => 'Approve Vehicle & Assign Category',
+                                'rejected' => 'Reject (Driver must re-upload photos)',
+                                'under_review' => 'Keep Under Review',
+                            ])
+                            ->required(),
+                        Forms\Components\Textarea::make('vehicle_photos_rejection_reason')
+                            ->label('Rejection Reason (If rejecting)')
+                            ->visible(fn (\Filament\Forms\Get $get) => $get('vehicle_photos_status') === 'rejected'),
+                    ])
+                    ->action(function (DriverProfile $record, array $data) {
+                        DriverProfile::ensureVehicleVerificationColumnsExist();
+                        $isApproved = $data['vehicle_photos_status'] === 'approved';
+                        $assignedKey = DriverProfile::normalizeVehicleCategory($data['approved_vehicle_category']);
+                        $record->update([
+                            'vehicle_photos_status' => $data['vehicle_photos_status'],
+                            'approved_vehicle_category' => $isApproved ? $assignedKey : null,
+                            'vehicle_photos_rejection_reason' => $data['vehicle_photos_status'] === 'rejected'
+                                ? ($data['vehicle_photos_rejection_reason'] ?? 'Please upload clear interior and exterior photos of your vehicle.')
+                                : null,
+                        ]);
+
+                        if ($record->user_id) {
+                            $catLabel = DriverProfile::getCategoryDisplayLabel($assignedKey) ?? 'Assigned';
+                            \App\Services\NotificationService::send(
+                                (int) $record->user_id,
+                                'vehicle_category_updated',
+                                $isApproved ? "Vehicle Approved — {$catLabel}" : 'Vehicle Photos Review Update',
+                                $isApproved
+                                    ? "Your vehicle photos were approved and your vehicle has been assigned to the {$catLabel} category."
+                                    : ('Your vehicle photos require attention: ' . ($data['vehicle_photos_rejection_reason'] ?? 'Please re-upload clear interior and exterior photos.')),
+                                null,
+                                '/driver/dashboard',
+                                ['target_role' => 'driver', 'approved_vehicle_category' => $assignedKey]
+                            );
+                        }
                     }),
 
                 Tables\Actions\Action::make('reviewInsurance')

@@ -64,6 +64,32 @@ class CurrencyExchangeService
     ];
 
     /**
+     * Normalize any currency symbol or label into a canonical ISO-4217 code.
+     */
+    public static function normalizeCurrencyCode(?string $currencyCode): string
+    {
+        if (empty($currencyCode)) {
+            return 'USD';
+        }
+
+        $raw = trim($currencyCode);
+        $upper = strtoupper($raw);
+
+        return match ($upper) {
+            'GH₵', '₵', 'GHS', 'GHC', 'CEDI', 'CEDIS' => 'GHS',
+            '$', 'US$', 'USD' => 'USD',
+            '₹', 'INR', 'RS', 'RS.' => 'INR',
+            '₦', 'NGN' => 'NGN',
+            '£', 'GBP' => 'GBP',
+            '€', 'EUR' => 'EUR',
+            'R', 'ZAR' => 'ZAR',
+            'KSH', 'KES' => 'KES',
+            'MK', 'MWK' => 'MWK',
+            default => $upper,
+        };
+    }
+
+    /**
      * Get fallback exchange rate for a given currency code.
      */
     public static function getFallbackRate(?string $currencyCode): float
@@ -71,7 +97,8 @@ class CurrencyExchangeService
         if (empty($currencyCode)) {
             return 1.0;
         }
-        return self::FALLBACK_RATES[strtoupper(trim($currencyCode))] ?? 1.0;
+        $code = static::normalizeCurrencyCode($currencyCode);
+        return self::FALLBACK_RATES[$code] ?? 1.0;
     }
 
     /**
@@ -116,7 +143,7 @@ class CurrencyExchangeService
                         ->get(['currency_code', 'exchange_rate']);
 
                     foreach ($pricings as $p) {
-                        $dbRates[strtoupper(trim($p->currency_code))] = (float) $p->exchange_rate;
+                        $dbRates[static::normalizeCurrencyCode($p->currency_code)] = (float) $p->exchange_rate;
                     }
                 } catch (\Throwable $e) {}
 
@@ -129,6 +156,7 @@ class CurrencyExchangeService
 
     /**
      * Get exchange rate for a given currency code relative to 1 USD.
+     * Prefers live cached FX rates, falling back to CountryPricing DB config and static defaults.
      */
     public static function getExchangeRate(?string $currencyCode): float
     {
@@ -136,12 +164,18 @@ class CurrencyExchangeService
             return 1.0;
         }
 
-        $code = strtoupper(trim($currencyCode));
+        $code = static::normalizeCurrencyCode($currencyCode);
         if ($code === 'USD') {
             return 1.0;
         }
 
-        // Check if admin has configured an active CountryPricing row with a custom exchange_rate
+        // 1. Prefer live cached FX rates (open.er-api.com / exchangerate-api.com)
+        $rates = static::getAllRates();
+        if (isset($rates[$code]) && (float) $rates[$code] > 0) {
+            return (float) $rates[$code];
+        }
+
+        // 2. Fallback to active CountryPricing exchange_rate in DB
         try {
             $configuredRate = CountryPricing::where('is_active', true)
                 ->where(function ($q) use ($code) {
@@ -157,13 +191,29 @@ class CurrencyExchangeService
             }
         } catch (\Throwable $e) {}
 
-        $rates = static::getAllRates();
-        if (isset($rates[$code]) && (float) $rates[$code] > 0) {
-            return (float) $rates[$code];
+        // 3. Static fallback rates
+        return self::FALLBACK_RATES[$code] ?? 1.0;
+    }
+
+    /**
+     * Convert an amount between any two currencies keeping exact precision (default 2 decimal places).
+     */
+    public static function convertExact(float $amount, string $fromCurrency, string $toCurrency, int $precision = 2): float
+    {
+        $from = static::normalizeCurrencyCode($fromCurrency);
+        $to = static::normalizeCurrencyCode($toCurrency);
+
+        if ($from === $to) {
+            return round($amount, $precision);
         }
 
-        // Fallback hardcoded rates
-        return self::FALLBACK_RATES[$code] ?? 1.0;
+        $rateFrom = ($from === 'USD') ? 1.0 : static::getExchangeRate($from);
+        $rateTo = ($to === 'USD') ? 1.0 : static::getExchangeRate($to);
+        if ($rateFrom <= 0) {
+            $rateFrom = 1.0;
+        }
+        $usd = $amount / $rateFrom;
+        return round($usd * $rateTo, $precision);
     }
 
     /**
@@ -180,14 +230,9 @@ class CurrencyExchangeService
     /**
      * Convert an amount from source currency to USD.
      */
-    public static function convertToUsd(float $amount, string $sourceCurrency): float
+    public static function convertToUsd(float $amount, string $sourceCurrency, int $precision = 2): float
     {
-        $rate = static::getExchangeRate($sourceCurrency);
-        if ($rate <= 0) {
-            return round($amount, 0);
-        }
-
-        return round($amount / $rate, 0);
+        return static::convertExact($amount, $sourceCurrency, 'USD', $precision);
     }
 
     /**
@@ -195,20 +240,7 @@ class CurrencyExchangeService
      */
     public static function convert(float $amount, string $fromCurrency, string $toCurrency): float
     {
-        $from = strtoupper(trim($fromCurrency));
-        $to = strtoupper(trim($toCurrency));
-
-        if ($from === $to) {
-            return round($amount, 0);
-        }
-
-        $rateFrom = ($from === 'USD') ? 1.0 : static::getExchangeRate($from);
-        $rateTo = ($to === 'USD') ? 1.0 : static::getExchangeRate($to);
-        if ($rateFrom <= 0) {
-            $rateFrom = 1.0;
-        }
-        $usd = $amount / $rateFrom;
-        return round($usd * $rateTo, 0);
+        return round(static::convertExact($amount, $fromCurrency, $toCurrency, 4), 0);
     }
 
     /**

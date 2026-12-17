@@ -385,9 +385,18 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
 
     if (ok == true && context.mounted) {
       final rideProv = Provider.of<RideProvider>(context, listen: false);
-      await rideProv.cancelRide(rideId);
+      final cancelled = await rideProv.cancelRide(rideId);
       if (context.mounted) {
-        Navigator.pop(context); // back to home
+        if (cancelled) {
+          Navigator.pop(context); // back to home
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not cancel ride right now. Please retry.'),
+              backgroundColor: AppColors.danger,
+            ),
+          );
+        }
       }
     }
   }
@@ -496,13 +505,27 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
         ),
     };
 
+    final topInset = MediaQuery.of(context).padding.top;
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isActiveTripStage = ['accepted', 'en_route', 'arrived', 'in_progress'].contains(status);
+
+    // Keep countdown timer synced with server remaining_seconds on poll updates
+    final polledRem = int.tryParse(currentRide['remaining_seconds']?.toString() ?? '');
+    if (status == 'pending' && polledRem != null && (polledRem - _remainingSeconds).abs() > 5) {
+      _remainingSeconds = polledRem;
+    }
+
     return Scaffold(
       backgroundColor: AppColors.backgroundDark,
       body: Stack(
         children: [
-          // Google Map with connected in-app live navigation
+          // Google Map with proper padding so markers, route polyline & driver car are ALWAYS visible above the sheet
           GoogleMap(
             initialCameraPosition: CameraPosition(target: initialPos, zoom: 14.0),
+            padding: EdgeInsets.only(
+              top: topInset + (isActiveTripStage ? 138.0 : 68.0),
+              bottom: screenHeight * 0.44,
+            ),
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
@@ -590,10 +613,10 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
             ),
           ),
 
-          // Floating Real-Time Driver Moving ETA Badge (Top overlay)
-          if (['accepted', 'en_route', 'arrived', 'in_progress'].contains(status))
+          // Floating Real-Time Driver Moving ETA Badge (Top overlay, cleared below Home/Navigation row)
+          if (isActiveTripStage)
             Positioned(
-              top: MediaQuery.of(context).padding.top + 54,
+              top: topInset + 68,
               left: 16,
               right: 80,
               child: Container(
@@ -700,10 +723,10 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
               ),
             ),
 
-          // Map Corner SOS Emergency Button (Positioned safely below top bar)
+          // Map Corner SOS Emergency Button (Positioned safely below status bar & top bar on Android/iOS)
           Positioned(
             right: 16,
-            top: ['accepted', 'en_route', 'arrived', 'in_progress'].contains(status) ? 128 : 96,
+            top: topInset + (isActiveTripStage ? 142 : 76),
             child: SosFloatingButton(
               rideId: currentRide['id'] as int?,
               role: 'rider',
@@ -712,16 +735,18 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
             ),
           ),
 
-          // Bottom Sheet (Issue 8: Constrained max height so map, route polyline & driver progress remain clearly visible)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.46,
-              ),
-              child: Container(
+          // Draggable Bottom Sheet inside SafeArea(top: true) so it NEVER clips under Android status bar
+          // and lets riders smoothly inspect map OR expand all driver progress & trip cards!
+          SafeArea(
+            top: true,
+            bottom: false,
+            child: DraggableScrollableSheet(
+              initialChildSize: 0.44,
+              minChildSize: 0.25,
+              maxChildSize: 0.85,
+              snap: true,
+              snapSizes: const [0.25, 0.44, 0.85],
+              builder: (context, scrollController) => Container(
                 decoration: BoxDecoration(
                   color: AppColors.surfaceDark,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -737,19 +762,20 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                   top: false,
                   bottom: true,
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Center(
                           child: Container(
-                            width: 40,
-                            height: 4,
-                            margin: const EdgeInsets.only(bottom: 10),
+                            width: 44,
+                            height: 5,
+                            margin: const EdgeInsets.only(bottom: 12),
                             decoration: BoxDecoration(
-                              color: Colors.white24,
-                              borderRadius: BorderRadius.circular(2),
+                              color: Colors.white30,
+                              borderRadius: BorderRadius.circular(3),
                             ),
                           ),
                         ),
@@ -1023,7 +1049,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                                       Row(
                                         children: [
                                           Expanded(
-                                            child: ElevatedButton.icon(
+                                            child: ElevatedButton(
                                               onPressed: () {
                                                 final rId = currentRide['id'] ?? widget.ride['id'] ?? 0;
                                                 final dName = (driver['name'] ?? 'Driver').toString();
@@ -1038,62 +1064,102 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: AppColors.primary,
                                                 foregroundColor: Colors.black,
-                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                                 elevation: 2,
                                                 minimumSize: Size.zero,
+                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                               ),
-                                              icon: const Icon(Icons.forum_rounded, size: 14),
-                                              label: const Text('Chat', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                                              child: const FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.forum_rounded, size: 13),
+                                                    SizedBox(width: 4),
+                                                    Text('Chat', maxLines: 1, softWrap: false, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5)),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: 6),
                                           Expanded(
-                                            child: ElevatedButton.icon(
+                                            child: ElevatedButton(
                                               onPressed: () => _callDriver(phone),
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: AppColors.success,
                                                 foregroundColor: Colors.white,
-                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                                 elevation: 2,
                                                 minimumSize: Size.zero,
+                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                               ),
-                                              icon: const Icon(Icons.call_rounded, size: 14),
-                                              label: const Text('Call', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                              child: const FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.call_rounded, size: 13),
+                                                    SizedBox(width: 4),
+                                                    Text('Call', maxLines: 1, softWrap: false, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: 6),
                                           Expanded(
-                                            child: ElevatedButton.icon(
+                                            child: ElevatedButton(
                                               onPressed: () => _whatsappDriver(phone),
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: const Color(0xFF25D366),
                                                 foregroundColor: Colors.white,
-                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                                 elevation: 2,
                                                 minimumSize: Size.zero,
+                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                               ),
-                                              icon: const Icon(Icons.chat_rounded, size: 14),
-                                              label: const Text('WhatsApp', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                                              child: const FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.chat_rounded, size: 13),
+                                                    SizedBox(width: 4),
+                                                    Text('WhatsApp', maxLines: 1, softWrap: false, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: 6),
                                           Expanded(
-                                            child: ElevatedButton.icon(
+                                            child: ElevatedButton(
                                               onPressed: () => _emailDriver(email),
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: const Color(0xFF1E293B),
                                                 foregroundColor: Colors.white,
                                                 side: const BorderSide(color: Colors.white24),
-                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                                 elevation: 2,
                                                 minimumSize: Size.zero,
+                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                               ),
-                                              icon: const Icon(Icons.email_rounded, size: 14),
-                                              label: const Text('Email', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                              child: const FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.email_rounded, size: 13),
+                                                    SizedBox(width: 4),
+                                                    Text('Email', maxLines: 1, softWrap: false, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1889,27 +1955,6 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                     ],
                   ],
                 ),
-                if (isArrived) ...[
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: () => _confirmAndCancelRide(context, currentRide['id']),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        elevation: 3,
-                      ),
-                      icon: const Icon(Icons.cancel_rounded, size: 18),
-                      label: const Text(
-                        'Cancel Ride',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),

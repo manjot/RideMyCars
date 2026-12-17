@@ -47,7 +47,7 @@ class VerificationService {
     return fileOrPath;
   }
 
-  /// 1. Upload Vehicle Certificates (Insurance & Roadworthy/Fitness)
+  /// 1. Upload Vehicle Certificates, Interior/Exterior Photos & Category
   static Future<Map<String, dynamic>> uploadVehicleCertificates({
     String? insurancePolicyNumber,
     String? insuranceExpiry,
@@ -55,6 +55,9 @@ class VerificationService {
     String? roadworthyNumber,
     String? roadworthyExpiry,
     dynamic roadworthyScan,
+    dynamic vehicleInteriorPhoto,
+    dynamic vehicleExteriorPhoto,
+    String? vehicleCategory,
   }) async {
     try {
       final Map<String, dynamic> data = {};
@@ -71,6 +74,9 @@ class VerificationService {
       if (roadworthyExpiry != null && roadworthyExpiry.isNotEmpty) {
         data['roadworthy_expiry'] = roadworthyExpiry;
       }
+      if (vehicleCategory != null && vehicleCategory.isNotEmpty) {
+        data['vehicle_category'] = vehicleCategory;
+      }
 
       if (insuranceScan != null) {
         data['insurance_certificate'] = await _prepareUploadField(insuranceScan, 'insurance_certificate.jpg');
@@ -78,17 +84,23 @@ class VerificationService {
       if (roadworthyScan != null) {
         data['roadworthy_certificate'] = await _prepareUploadField(roadworthyScan, 'roadworthy_certificate.jpg');
       }
+      if (vehicleInteriorPhoto != null) {
+        data['vehicle_interior_photo'] = await _prepareUploadField(vehicleInteriorPhoto, 'vehicle_interior.jpg');
+      }
+      if (vehicleExteriorPhoto != null) {
+        data['vehicle_exterior_photo'] = await _prepareUploadField(vehicleExteriorPhoto, 'vehicle_exterior.jpg');
+      }
 
       final formData = FormData.fromMap(data);
       final res = await _dio.post(ApiConstants.driverVehicleCertificates, data: formData);
 
       return {
         'success': res.statusCode == 200 && (res.data['status'] == 'success' || res.data['success'] == true),
-        'message': res.data['message'] ?? 'Vehicle certificates submitted successfully!',
+        'message': res.data['message'] ?? 'Vehicle verification submitted successfully!',
         'data': res.data,
       };
     } on DioException catch (de) {
-      final msg = de.response?.data?['message'] ?? de.message ?? 'Failed to submit vehicle certificates.';
+      final msg = de.response?.data?['message'] ?? de.message ?? 'Failed to submit vehicle verification.';
       return {'success': false, 'message': msg};
     } catch (e) {
       return {'success': false, 'message': e.toString()};

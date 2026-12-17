@@ -85,7 +85,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
   }
 
   void _openJobDialog(Map<String, dynamic> job, DriverProvider driver) {
-    if (_dialogOpen) return;
+    if (_dialogOpen || driver.isIncomingDialogOpen) return;
 
     final assignmentId = int.tryParse((job['assignment_id'] ?? job['id'] ?? '').toString());
     final rideId = int.tryParse((job['ride_id'] ?? job['ride']?['id'] ?? '').toString());
@@ -105,6 +105,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
     }
 
     _dialogOpen = true;
+    driver.setIncomingDialogOpen(true);
 
     showDialog(
       context: context,
@@ -131,6 +132,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
               Navigator.of(dialogCtx, rootNavigator: true).pop();
             }
             _dialogOpen = false;
+            driver.setIncomingDialogOpen(false);
           }
 
           if (!mounted) return;
@@ -146,7 +148,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
               );
             } else {
               final isQueued = driver.lastAssignmentResponse?['is_queued'] == true ||
-                  driver.activeRides.where((r) => ['in_progress', 'started', 'arrived', 'en_route'].contains(r['status'])).length > 1;
+                  driver.activeRides.length > 1;
 
               if (isQueued) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -201,6 +203,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
             Navigator.of(dialogCtx, rootNavigator: true).pop();
           }
           _dialogOpen = false;
+          driver.setIncomingDialogOpen(false);
 
           await driver.respondToRequest(
             assignmentId,
@@ -219,11 +222,28 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
           }
         },
       ),
-    ).then((_) => _dialogOpen = false);
+    ).then((_) {
+      _dialogOpen = false;
+      driver.setIncomingDialogOpen(false);
+    });
   }
 
   void _checkIncomingJobs(DriverProvider driver) {
-    if (_dialogOpen) return;
+    if (!mounted) return;
+    final isCurrentRoute = ModalRoute.of(context)?.isCurrent == true;
+    if (isCurrentRoute && driver.lastRiderCancellation != null) {
+      final reason = driver.lastRiderCancellation?['reason']?.toString() ?? 'Ride request was cancelled by the rider.';
+      driver.clearRiderCancellation();
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(reason),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
+    if (!isCurrentRoute || _dialogOpen || driver.isIncomingDialogOpen) return;
     final unhandled = driver.pendingRequests.where((j) {
       final rem = j['remaining_seconds'];
       if (rem != null && (int.tryParse(rem.toString()) ?? 1) <= 0) return false;
@@ -509,6 +529,61 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
 
               // Online / Offline Toggle Banner
               _buildOnlineStatusCard(driver),
+              const SizedBox(height: 10),
+
+              // Assigned Vehicle Category Pill (taps to Vehicle Verification)
+              InkWell(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const VerificationDocumentsScreen(initialTabIndex: 0)),
+                ),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceDark,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: driver.approvedVehicleCategory != null
+                          ? AppColors.success.withOpacity(0.4)
+                          : AppColors.primary.withOpacity(0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.directions_car_filled_rounded,
+                        color: driver.approvedVehicleCategory != null ? AppColors.success : AppColors.primary,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Dispatch Category: ${driver.vehicleCategoryLabel}',
+                          style: const TextStyle(color: AppColors.textLight, fontWeight: FontWeight.w700, fontSize: 12.5),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: (driver.approvedVehicleCategory != null ? AppColors.success : AppColors.warning)
+                              .withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          driver.approvedVehicleCategory != null ? 'APPROVED' : 'VERIFY',
+                          style: TextStyle(
+                            color: driver.approvedVehicleCategory != null ? AppColors.success : AppColors.warning,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 14),
 
               // Incentive Quick Banner
@@ -3333,12 +3408,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                   flex: 3,
                   child: ElevatedButton.icon(
                     onPressed: () async {
+                      final deliveryIdVal = int.tryParse((job['package_delivery_id'] ?? job['delivery_id'] ?? '').toString());
+                      final bookingIdVal = int.tryParse((job['driver_booking_id'] ?? job['booking_id'] ?? '').toString());
+                      final rideIdVal = int.tryParse((job['ride_id'] ?? ((deliveryIdVal == null && bookingIdVal == null) ? job['id'] : '') ?? '').toString());
                       final ok = await driver.respondToRequest(
                         job['assignment_id'] ?? job['id'],
                         'accept',
-                        rideId: int.tryParse(job['ride_id']?.toString() ?? job['id']?.toString() ?? '0'),
-                        deliveryId: int.tryParse(job['package_delivery_id']?.toString() ?? job['delivery_id']?.toString() ?? '0'),
-                        bookingId: int.tryParse(job['driver_booking_id']?.toString() ?? job['booking_id']?.toString() ?? '0'),
+                        rideId: rideIdVal,
+                        deliveryId: deliveryIdVal,
+                        bookingId: bookingIdVal,
                         jobData: job,
                       );
                       if (ok && context.mounted) {
@@ -3352,7 +3430,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                           );
                         } else {
                           final isQueued = driver.lastAssignmentResponse?['is_queued'] == true ||
-                              driver.activeRides.where((r) => ['in_progress', 'started', 'arrived', 'en_route'].contains(r['status'])).length > 1;
+                              driver.activeRides.length > 1;
 
                           if (isQueued) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -3411,12 +3489,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                   flex: 1,
                   child: OutlinedButton(
                     onPressed: () async {
+                      final deliveryIdVal = int.tryParse((job['package_delivery_id'] ?? job['delivery_id'] ?? '').toString());
+                      final bookingIdVal = int.tryParse((job['driver_booking_id'] ?? job['booking_id'] ?? '').toString());
+                      final rideIdVal = int.tryParse((job['ride_id'] ?? ((deliveryIdVal == null && bookingIdVal == null) ? job['id'] : '') ?? '').toString());
                       await driver.respondToRequest(
                         job['assignment_id'] ?? job['id'],
                         'reject',
-                        rideId: int.tryParse(job['ride_id']?.toString() ?? job['id']?.toString() ?? '0'),
-                        deliveryId: int.tryParse(job['package_delivery_id']?.toString() ?? job['delivery_id']?.toString() ?? '0'),
-                        bookingId: int.tryParse(job['driver_booking_id']?.toString() ?? job['booking_id']?.toString() ?? '0'),
+                        rideId: rideIdVal,
+                        deliveryId: deliveryIdVal,
+                        bookingId: bookingIdVal,
                       );
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(

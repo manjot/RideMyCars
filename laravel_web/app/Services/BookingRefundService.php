@@ -140,7 +140,8 @@ class BookingRefundService
                     => 'Ride cancelled because no driver was available. Amount refunded to your wallet.',
             };
 
-            $currency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $rawCurrency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $currency = \App\Services\CommissionReportService::resolveCurrency($rawCurrency, $user->country ?? ($booking->driver_country ?? $booking->country ?? 'GHA'));
             $trxRef = 'WTX-REF-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $trx = WalletTransaction::create([
@@ -303,7 +304,8 @@ class BookingRefundService
                 default => 'Ride',
             };
 
-            $currency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $rawCurrency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $currency = \App\Services\CommissionReportService::resolveCurrency($rawCurrency, $user->country ?? ($booking->driver_country ?? $booking->country ?? 'GHA'));
             $trxRef = 'WTX-EARN-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $trx = WalletTransaction::create([
@@ -439,7 +441,8 @@ class BookingRefundService
             $user->wallet_balance = $balAfter;
             $user->save();
 
-            $currency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $rawCurrency = $booking->currency ?? WalletService::getUserCurrency($user);
+            $currency = \App\Services\CommissionReportService::resolveCurrency($rawCurrency, $user->country ?? ($booking->driver_country ?? $booking->country ?? 'GHA'));
             $trxRef = 'WTX-COMM-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $verticalLabel = match (strtolower($serviceType)) {
@@ -556,11 +559,17 @@ class BookingRefundService
             return ['status' => 'error', 'message' => 'Booking not found'];
         }
 
-        // Restore cancelled driver's availability and mark their assignment as rejected/cancelled
+        // Only restore cancelled driver's availability if they have NO OTHER active ongoing trips
         if ($cancelledDriverId) {
             $driverUser = User::find($cancelledDriverId);
             if ($driverUser && $driverUser->driverProfile) {
-                $driverUser->driverProfile->update(['is_available' => true]);
+                $otherActiveCount = Ride::where('driver_id', $cancelledDriverId)
+                    ->whereIn('status', ['accepted', 'en_route', 'arrived', 'in_progress'])
+                    ->when($booking instanceof Ride, fn ($q) => $q->where('id', '!=', $booking->id))
+                    ->count();
+                if ($otherActiveCount === 0) {
+                    $driverUser->driverProfile->update(['is_available' => true]);
+                }
             }
         }
 
@@ -575,10 +584,17 @@ class BookingRefundService
                 ->whereNotIn('status', ['completed'])
                 ->update(['status' => 'rejected', 'expires_at' => now()]);
 
-            $booking->update([
-                'driver_id' => null,
-                'status' => 'pending',
-            ]);
+            // Guard: Never overwrite if another driver has already accepted this ride!
+            if (!empty($booking->driver_id) && $cancelledDriverId && (int) $booking->driver_id !== (int) $cancelledDriverId) {
+                return ['status' => 'already_assigned_elsewhere'];
+            }
+
+            if ($wasAlreadyAcceptedByDriver) {
+                $booking->update([
+                    'driver_id' => null,
+                    'status' => 'pending',
+                ]);
+            }
 
             // Attempt proximity dispatch to next available driver
             $nextDriverAssignment = null;

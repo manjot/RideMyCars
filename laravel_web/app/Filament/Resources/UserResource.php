@@ -82,8 +82,10 @@ class UserResource extends Resource
                     ->maxLength(255),
                 Forms\Components\Select::make('role')
                     ->options([
-                        'customer' => 'Customer',
+                        'customer' => 'Customer / Rider',
                         'driver' => 'Driver',
+                        'chauffeur' => 'Chauffeur',
+                        'dispatcher' => 'Dispatcher / Courier',
                         'owner' => 'Vehicle Owner',
                         'admin' => 'Admin',
                     ])

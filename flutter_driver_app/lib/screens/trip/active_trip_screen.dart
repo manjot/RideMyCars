@@ -89,9 +89,30 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     });
   }
 
+  String _normTripType(Map<String, dynamic> map) {
+    final t = (map['type'] ?? map['request_type'] ?? '').toString().toLowerCase();
+    if (t.contains('delivery') ||
+        t.contains('package') ||
+        map['package_delivery_id'] != null ||
+        map['delivery_id'] != null ||
+        map['delivery_code'] != null) {
+      return 'package_delivery';
+    }
+    if (t.contains('booking') ||
+        t.contains('chauffeur') ||
+        t.contains('hire') ||
+        map['driver_booking_id'] != null ||
+        map['booking_id'] != null) {
+      return 'driver_booking';
+    }
+    return 'ride';
+  }
+
   void _checkIncomingJobs(DriverProvider driver) {
-    if (_dialogOpen || !mounted) return;
+    if (_dialogOpen || driver.isIncomingDialogOpen || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     final currentIdStr = (_ride['id'] ?? _ride['ride_id'] ?? '').toString();
+    final currentType = _normTripType(_ride);
     final unhandled = driver.pendingRequests.where((j) {
       final rem = j['remaining_seconds'];
       if (rem != null && (int.tryParse(rem.toString()) ?? 1) <= 0) return false;
@@ -105,7 +126,15 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       final rId = int.tryParse((j['ride_id'] ?? '').toString());
       final dId = int.tryParse((j['package_delivery_id'] ?? j['delivery_id'] ?? '').toString());
       final bId = int.tryParse((j['driver_booking_id'] ?? j['booking_id'] ?? '').toString());
+      final jobType = _normTripType(j);
+      if (driver.isChauffeur && driver.activeChauffeurOnline && jobType != 'driver_booking') {
+        return false;
+      }
+      if (driver.isChauffeur && !driver.activeChauffeurOnline && jobType == 'driver_booking') {
+        return false;
+      }
       if (currentIdStr.isNotEmpty &&
+          jobType == currentType &&
           (rId?.toString() == currentIdStr ||
               dId?.toString() == currentIdStr ||
               bId?.toString() == currentIdStr)) {
@@ -121,7 +150,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   }
 
   void _openIncomingJobOnTripScreen(Map<String, dynamic> job, DriverProvider driver) {
-    if (_dialogOpen || !mounted) return;
+    if (_dialogOpen || driver.isIncomingDialogOpen || !mounted) return;
     final assignmentId = int.tryParse((job['assignment_id'] ?? job['id'] ?? '').toString());
     final rideId = int.tryParse((job['ride_id'] ?? job['ride']?['id'] ?? '').toString());
     final deliveryId = int.tryParse((job['package_delivery_id'] ?? job['delivery_id'] ?? '').toString());
@@ -130,6 +159,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     if (_handledJobKeys.contains(jobKey)) return;
 
     _dialogOpen = true;
+    driver.setIncomingDialogOpen(true);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -153,12 +183,21 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
               Navigator.of(dialogCtx, rootNavigator: true).pop();
             }
             _dialogOpen = false;
+            driver.setIncomingDialogOpen(false);
           }
-          if (mounted && ok) {
+          if (!mounted) return;
+          if (ok) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text('✓ Next order accepted & queued after current trip!'),
                 backgroundColor: AppColors.success,
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(driver.errorMessage ?? 'Could not accept ride. It may have expired or been cancelled.'),
+                backgroundColor: AppColors.danger,
               ),
             );
           }
@@ -176,6 +215,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             Navigator.of(dialogCtx, rootNavigator: true).pop();
           }
           _dialogOpen = false;
+          driver.setIncomingDialogOpen(false);
           await driver.respondToRequest(
             assignmentId,
             'reject',
@@ -183,9 +223,20 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             deliveryId: deliveryId,
             bookingId: bookingId,
           );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Nearby request declined. Continuing current trip.'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
         },
       ),
-    ).then((_) => _dialogOpen = false);
+    ).then((_) {
+      _dialogOpen = false;
+      driver.setIncomingDialogOpen(false);
+    });
   }
 
   bool get _isDelivery {
@@ -1048,10 +1099,35 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     if (!mounted || _isUpdating || _hasHandledExternalCancellation) return;
     final currentIdStr = (_ride['id'] ?? _ride['ride_id'] ?? '').toString();
     if (currentIdStr.isEmpty) return;
+    final currentType = _normTripType(_ride);
+
+    // Check explicit rider cancellation event for this exact trip
+    final cancelEvent = driver.lastRiderCancellation;
+    if (cancelEvent != null) {
+      final cancelIdStr = (cancelEvent['id'] ?? cancelEvent['ride_id'] ?? '').toString();
+      final cancelType = _normTripType(cancelEvent);
+      if (cancelIdStr == currentIdStr && cancelType == currentType) {
+        _hasHandledExternalCancellation = true;
+        SoundService.instance.stopRingtone();
+        final reason = cancelEvent['reason']?.toString() ?? 'Ride was cancelled by the customer.';
+        driver.clearRiderCancellation();
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(reason),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+    }
 
     final matching = driver.activeRides.where((r) {
       final rIdStr = (r['id'] ?? r['ride_id'] ?? '').toString();
-      return rIdStr == currentIdStr;
+      return rIdStr == currentIdStr && _normTripType(r) == currentType;
     }).toList();
 
     if (matching.isNotEmpty) {
@@ -1059,13 +1135,17 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       final latestStatus = (latest['status'] ?? '').toString().toLowerCase();
       if (latestStatus == 'cancelled') {
         _hasHandledExternalCancellation = true;
-        ScaffoldMessenger.of(context).showSnackBar(
+        SoundService.instance.stopRingtone();
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        messenger?.showSnackBar(
           const SnackBar(
             content: Text('Ride was cancelled by the customer.'),
             backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 4),
           ),
         );
-        Navigator.of(context).pop();
         return;
       }
       if (latest['status'] != _ride['status']) {
@@ -1077,13 +1157,18 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       final localStatus = (_ride['status'] ?? '').toString().toLowerCase();
       if (localStatus != 'completed' && localStatus != 'delivered') {
         _hasHandledExternalCancellation = true;
-        ScaffoldMessenger.of(context).showSnackBar(
+        SoundService.instance.stopRingtone();
+        driver.clearRiderCancellation();
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        messenger?.showSnackBar(
           const SnackBar(
             content: Text('Ride was cancelled by the customer.'),
             backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 4),
           ),
         );
-        Navigator.of(context).pop();
       }
     }
   }

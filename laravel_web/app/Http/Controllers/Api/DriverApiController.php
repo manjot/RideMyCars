@@ -738,6 +738,8 @@ class DriverApiController extends Controller
         $user = self::resolveUser($request);
         if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
 
+        DriverProfile::ensureVehicleVerificationColumnsExist();
+
         $request->validate([
             'vehicle_insurance' => 'nullable',
             'insurance_certificate' => 'nullable',
@@ -747,6 +749,11 @@ class DriverApiController extends Controller
             'roadworthy_certificate' => 'nullable',
             'vehicle_fitness_expiry' => 'nullable|date',
             'roadworthy_expiry' => 'nullable|date',
+            'vehicle_interior_photo' => 'nullable',
+            'interior_photo' => 'nullable',
+            'vehicle_exterior_photo' => 'nullable',
+            'exterior_photo' => 'nullable',
+            'vehicle_category' => 'nullable|string|max:50',
         ]);
 
         $profile = $user->driverProfile ?? DriverProfile::firstOrCreate(['user_id' => $user->id]);
@@ -776,20 +783,67 @@ class DriverApiController extends Controller
             $updatedFields['vehicle_fitness_expiry'] = $fitExpiry;
         }
 
+        $interiorPath = self::storeUploadedDoc($request, 'vehicle_interior_photo', 'driver_certificates/vehicle_photos')
+            ?? self::storeUploadedDoc($request, 'interior_photo', 'driver_certificates/vehicle_photos');
+        if ($interiorPath) {
+            $updatedFields['vehicle_interior_photo'] = $interiorPath;
+            $updatedFields['vehicle_photos_status'] = 'submitted';
+            $updatedFields['vehicle_photos_rejection_reason'] = null;
+        }
+
+        $exteriorPath = self::storeUploadedDoc($request, 'vehicle_exterior_photo', 'driver_certificates/vehicle_photos')
+            ?? self::storeUploadedDoc($request, 'exterior_photo', 'driver_certificates/vehicle_photos');
+        if ($exteriorPath) {
+            $updatedFields['vehicle_exterior_photo'] = $exteriorPath;
+            $updatedFields['vehicle_photos_status'] = 'submitted';
+            $updatedFields['vehicle_photos_rejection_reason'] = null;
+        }
+
+        $rawCategory = $request->input('vehicle_category');
+        if (!empty($rawCategory)) {
+            $normalizedCat = DriverProfile::normalizeVehicleCategory($rawCategory);
+            if (!in_array($normalizedCat, ['economy', 'standard', 'luxury'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Please select a valid vehicle category (Economy, Standard/Comfort, or Luxury SUV).',
+                ], 422);
+            }
+            $updatedFields['vehicle_category'] = $normalizedCat;
+            if (empty($updatedFields['vehicle_photos_status']) && $profile->vehicle_photos_status !== 'approved') {
+                $updatedFields['vehicle_photos_status'] = 'submitted';
+            }
+        }
+
+        // Enforce required interior/exterior photos & category when submitting vehicle verification
+        $hasInterior = !empty($updatedFields['vehicle_interior_photo']) || !empty($profile->vehicle_interior_photo);
+        $hasExterior = !empty($updatedFields['vehicle_exterior_photo']) || !empty($profile->vehicle_exterior_photo);
+        $hasCategory = !empty($updatedFields['vehicle_category']) || !empty($profile->vehicle_category) || !empty($profile->approved_vehicle_category);
+
+        if (!$hasInterior || !$hasExterior || !$hasCategory) {
+            $missing = [];
+            if (!$hasCategory) $missing[] = 'vehicle category (Economy, Standard/Comfort, or Luxury SUV)';
+            if (!$hasInterior) $missing[] = 'vehicle interior photo';
+            if (!$hasExterior) $missing[] = 'vehicle exterior photo';
+            return response()->json([
+                'success' => false,
+                'message' => 'Please provide your ' . implode(', ', $missing) . ' to complete vehicle verification.',
+            ], 422);
+        }
+
         if (!empty($updatedFields)) {
             $profile->update($updatedFields);
-            ActivityLogService::log('document_upload', 'Driver uploaded vehicle certificates', $user->id);
+            ActivityLogService::log('document_upload', 'Driver uploaded vehicle certificates, photos & category', $user->id);
             return response()->json([
                 'success' => true,
                 'status' => 'success',
-                'message' => 'Vehicle certificates uploaded successfully. Admin will review and activate your account.',
+                'message' => 'Vehicle documents, photos, and category submitted successfully. Admin will review and assign your vehicle category.',
                 'data' => $profile->fresh(),
             ]);
         }
 
         return response()->json([
             'success' => false,
-            'message' => 'No certificate files or dates were provided for upload.',
+            'message' => 'No vehicle documents, photos, or category were provided for upload.',
         ], 422);
     }
 
@@ -1063,6 +1117,13 @@ class DriverApiController extends Controller
                 'roadworthy_expiry' => $fitExpiry,
                 'insurance_certificate' => $profile->insurance_certificate_url ?? $profile->vehicle_insurance_image,
                 'roadworthy_certificate' => $profile->fitness_certificate_url ?? $profile->vehicle_fitness_image,
+                'vehicle_category' => $profile->vehicle_category,
+                'approved_vehicle_category' => $profile->approved_vehicle_category,
+                'vehicle_category_label' => $profile->vehicle_category_label,
+                'vehicle_interior_photo_url' => $profile->vehicle_interior_photo_url,
+                'vehicle_exterior_photo_url' => $profile->vehicle_exterior_photo_url,
+                'vehicle_photos_status' => $profile->vehicle_photos_status ?? 'pending',
+                'vehicle_photos_rejection_reason' => $profile->vehicle_photos_rejection_reason,
                 'id_card_status' => $profile->id_card_status ?? 'pending',
                 'id_card_rejection_reason' => $profile->id_card_rejection_reason,
                 'id_card_type' => $profile->id_card_type ?? 'Ghana Card',
@@ -1087,6 +1148,13 @@ class DriverApiController extends Controller
                     'roadworthy_expiry' => $fitExpiry,
                     'insurance_scan' => $profile->insurance_certificate_url ?? $profile->vehicle_insurance_image,
                     'roadworthy_scan' => $profile->fitness_certificate_url ?? $profile->vehicle_fitness_image,
+                    'vehicle_category' => $profile->vehicle_category,
+                    'approved_vehicle_category' => $profile->approved_vehicle_category,
+                    'vehicle_category_label' => $profile->vehicle_category_label,
+                    'vehicle_interior_photo_url' => $profile->vehicle_interior_photo_url,
+                    'vehicle_exterior_photo_url' => $profile->vehicle_exterior_photo_url,
+                    'vehicle_photos_status' => $profile->vehicle_photos_status ?? 'pending',
+                    'vehicle_photos_rejection_reason' => $profile->vehicle_photos_rejection_reason,
                 ],
                 'id_card' => [
                     'status' => $profile->id_card_status ?? 'pending',
@@ -1117,6 +1185,13 @@ class DriverApiController extends Controller
                 'fitness_expiry' => $fitExpiry,
                 'fitness_image_url' => $profile->fitness_certificate_url,
                 'fitness_rejection_reason' => $profile->vehicle_fitness_rejection_reason,
+                'vehicle_category' => $profile->vehicle_category,
+                'approved_vehicle_category' => $profile->approved_vehicle_category,
+                'vehicle_category_label' => $profile->vehicle_category_label,
+                'vehicle_interior_photo_url' => $profile->vehicle_interior_photo_url,
+                'vehicle_exterior_photo_url' => $profile->vehicle_exterior_photo_url,
+                'vehicle_photos_status' => $profile->vehicle_photos_status ?? 'pending',
+                'vehicle_photos_rejection_reason' => $profile->vehicle_photos_rejection_reason,
                 'is_approved' => (bool)$profile->is_certificates_approved,
             ],
             'license' => [
@@ -1267,8 +1342,11 @@ class DriverApiController extends Controller
             ->latest()
             ->get();
 
-        // Filter direct assignments by country and maximum radius
-        $assignments = $assignments->filter(function($a) use ($driverCountry, $driverPricing, $driverLat, $driverLng, $maxRadiusKm, $isPrivilegedUser) {
+        DriverProfile::ensureVehicleVerificationColumnsExist();
+        $driverEffectiveCategory = $user->driverProfile?->effective_vehicle_category;
+
+        // Filter direct assignments by country, vehicle category, and maximum radius
+        $assignments = $assignments->filter(function($a) use ($driverCountry, $driverPricing, $driverLat, $driverLng, $maxRadiusKm, $isPrivilegedUser, $driverEffectiveCategory) {
             $driverCurrency = $driverPricing->currency_code ?: 'INR';
             if ($a->ride) {
                 $rCountry = \App\Services\CountryService::detectCountryFromLocation(
@@ -1280,6 +1358,13 @@ class DriverApiController extends Controller
                 if ($rCountry && $rCountry !== $driverCountry) {
                     return false;
                 }
+
+                // Strict Vehicle Category Filtering: only send ride requests matching this driver's category
+                $reqCategory = DriverProfile::normalizeVehicleCategory($a->ride->vehicle_type);
+                if (!empty($reqCategory) && $driverEffectiveCategory !== $reqCategory) {
+                    return false;
+                }
+
                 if ($driverLat && $driverLng && $a->ride->pickup_lat && $a->ride->pickup_lng) {
                     $dist = \App\Services\RideAssignmentService::haversineDistance(
                         (float)$driverLat, (float)$driverLng,
@@ -1327,14 +1412,19 @@ class DriverApiController extends Controller
             return true;
         });
 
+        $activeOngoingRidesCount = \App\Models\Ride::whereIn('driver_id', $userIds)
+            ->whereIn('status', ['accepted', 'driver_assigned', 'en_route', 'arrived', 'in_progress', 'started', 'confirmed'])
+            ->count();
+
         $canReceiveChauffeurBookings = (bool) ($user->driverProfile && $user->driverProfile->active_chauffeur_online);
-        $canReceiveRegularRides = (bool) ($user->driverProfile && $user->driverProfile->is_available);
+        // Allow live drivers to receive nearby offers both when free AND when completing 1 active trip (so they can accept/reject queued next trips)
+        $canReceiveRegularRides = (bool) ($user->driverProfile && $user->driverProfile->is_live && ($user->driverProfile->is_available || $activeOngoingRidesCount === 1));
 
         foreach ($assignments as $a) {
             if ($canReceiveRegularRides && $a->ride && $a->ride->status === 'pending' && !$a->ride->isExpired()) {
                 $rawMethod = strtolower((string)($a->ride->payment_method ?? ''));
                 $isCash = in_array($rawMethod, ['cash', 'cash_direct', 'cash_on_trip', 'cash_payment'], true) || str_contains($rawMethod, 'cash');
-                $isPaidOrHold = in_array(strtolower((string)($a->ride->payment_status ?? '')), ['hold', 'authorized', 'paid', 'pending_cash'], true);
+                $isPaidOrHold = in_array(strtolower((string)($a->ride->payment_status ?? '')), ['hold', 'authorized', 'authorized_hold', 'paid', 'pending_cash'], true);
                 if (!$isCash && !$isPaidOrHold) {
                     continue;
                 }
@@ -1561,7 +1651,7 @@ class DriverApiController extends Controller
                 $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
             })
             ->where(function($q) {
-                $q->whereIn('payment_status', ['hold', 'authorized', 'paid'])
+                $q->whereIn('payment_status', ['hold', 'authorized', 'authorized_hold', 'paid'])
                   ->orWhere(function($cashQ) {
                       $cashQ->where(function($subQ) {
                           $subQ->whereIn('payment_method', ['cash', 'cash_direct', 'cash_on_trip', 'cash_payment'])
@@ -1579,7 +1669,7 @@ class DriverApiController extends Controller
         if (!$canReceiveRegularRides || !$driverLat || !$driverLng) {
             $openPendingRides = collect();
         } else {
-            $openPendingRides = $openPendingRides->filter(function($pr) use ($driverLat, $driverLng, $driverCountry, $maxRadiusKm) {
+            $openPendingRides = $openPendingRides->filter(function($pr) use ($driverLat, $driverLng, $driverCountry, $maxRadiusKm, $driverEffectiveCategory) {
                 if (empty($pr->pickup_lat) || empty($pr->pickup_lng)) {
                     return false;
                 }
@@ -1590,6 +1680,12 @@ class DriverApiController extends Controller
                 ) ?? \App\Services\CountryService::normalizeToCode($pr->driver_country ?? $pr->country ?? null);
 
                 if ($rCountry !== $driverCountry) {
+                    return false;
+                }
+
+                // Strict Vehicle Category Matching
+                $reqCategory = DriverProfile::normalizeVehicleCategory($pr->vehicle_type);
+                if (!empty($reqCategory) && $driverEffectiveCategory !== $reqCategory) {
                     return false;
                 }
 
@@ -1978,6 +2074,18 @@ class DriverApiController extends Controller
                     ], 403);
                 }
 
+                // Enforce strict vehicle category matching on accept
+                DriverProfile::ensureVehicleVerificationColumnsExist();
+                $reqCategory = DriverProfile::normalizeVehicleCategory($ride->vehicle_type);
+                $driverCategory = $user->driverProfile?->effective_vehicle_category;
+                if (!empty($reqCategory) && $driverCategory !== $reqCategory && !$isPrivilegedUser) {
+                    $catLabel = DriverProfile::getCategoryDisplayLabel($reqCategory) ?? $ride->vehicle_type;
+                    return response()->json([
+                        'success' => false,
+                        'message' => "This ride requires a {$catLabel} vehicle category.",
+                    ], 403);
+                }
+
                 // Dispatch & Proximity verification
                 $pricing = \App\Models\CountryPricing::forCountry($rideCountry ?: ($driverCountry ?: 'IND'));
                 $maxRadiusKm = (float)($pricing->dispatch_radius_km ?? 10.0);
@@ -2218,7 +2326,7 @@ class DriverApiController extends Controller
                 ]);
             }
         } else {
-            // Reject / Cancel action by driver
+            // Reject / Decline incoming offer by driver
             if ($assignment->assignment_type === 'backup') {
                 \App\Services\BackupChauffeurService::handleDriverDeclinedBackup($assignment);
                 return response()->json(['success' => true, 'message' => 'Backup job declined.']);
@@ -2226,15 +2334,48 @@ class DriverApiController extends Controller
 
             $assignment->update(['status' => 'rejected', 'expires_at' => now()]);
 
+            // CRITICAL FIX: Distinguish pre-acceptance DECLINE of an incoming offer (especially while driver is busy on another trip!)
+            // from post-acceptance CANCELLATION of an already-accepted booking.
+            // A pre-acceptance decline MUST NEVER cancel the booking or notify the rider that "Driver cancelled"!
             if ($assignment->ride) {
-                \App\Services\BookingRefundService::handleDriverCancelledBooking($assignment->ride, 'ride', $user->id);
+                $ride = $assignment->ride->fresh();
+                $wasAcceptedByThisDriver = $ride
+                    && (int) $ride->driver_id === (int) $user->id
+                    && in_array($ride->status, ['accepted', 'driver_assigned', 'en_route', 'arrived', 'in_progress'], true);
+
+                if ($wasAcceptedByThisDriver) {
+                    \App\Services\BookingRefundService::handleDriverCancelledBooking($ride, 'ride', $user->id);
+                } elseif ($ride && $ride->status === 'pending' && is_null($ride->driver_id) && !$ride->isExpired()) {
+                    // Simply pass the still-pending ride to the next eligible driver without disturbing the rider!
+                    try {
+                        \App\Services\RideAssignmentService::assignNextDriver($ride);
+                    } catch (\Throwable $e) {}
+                }
             } elseif ($assignment->packageDelivery) {
-                \App\Services\BookingRefundService::handleDriverCancelledBooking($assignment->packageDelivery, 'package_delivery', $user->id);
+                $delivery = $assignment->packageDelivery->fresh();
+                $wasAcceptedByThisCourier = $delivery
+                    && (int) $delivery->courier_id === (int) $user->id
+                    && in_array($delivery->delivery_status, ['courier_assigned', 'courier_accepted', 'going_to_pickup', 'arrived_at_pickup', 'parcel_picked_up', 'in_transit'], true);
+
+                if ($wasAcceptedByThisCourier) {
+                    \App\Services\BookingRefundService::handleDriverCancelledBooking($delivery, 'package_delivery', $user->id);
+                }
             } elseif ($assignment->driverBooking) {
-                \App\Services\BookingRefundService::handleDriverCancelledBooking($assignment->driverBooking, 'driver_booking', $user->id);
+                $booking = $assignment->driverBooking->fresh();
+                $wasAcceptedByThisDriver = $booking
+                    && (int) $booking->driver_id === (int) $user->id
+                    && in_array($booking->booking_status, ['accepted', 'confirmed', 'en_route', 'arrived', 'in_progress'], true);
+
+                if ($wasAcceptedByThisDriver) {
+                    \App\Services\BookingRefundService::handleDriverCancelledBooking($booking, 'driver_booking', $user->id);
+                } elseif ($booking && $booking->booking_status === 'pending') {
+                    try {
+                        \App\Services\DriverBookingAssignmentService::assignNextDriver($booking);
+                    } catch (\Throwable $e) {}
+                }
             }
 
-            return response()->json(['success' => true, 'message' => 'Job declined/cancelled successfully.']);
+            return response()->json(['success' => true, 'message' => 'Request declined successfully.']);
         }
 
         return response()->json(['success' => true]);
@@ -2478,10 +2619,43 @@ class DriverApiController extends Controller
             return strtotime($b['created_at'] ?? '0') <=> strtotime($a['created_at'] ?? '0');
         });
 
+        // Include rides recently cancelled by the rider (last 2 minutes) so the Driver app immediately reflects rider cancellations
+        $recentCancelled = [];
+        try {
+            $cancelledRides = \App\Models\Ride::with('rider')
+                ->whereIn('driver_id', $userIds)
+                ->where('status', 'cancelled')
+                ->where('updated_at', '>=', now()->subSeconds(120))
+                ->orderBy('updated_at', 'desc')
+                ->limit(10)
+                ->get();
+
+            foreach ($cancelledRides as $cr) {
+                $cancelledBy = strtolower((string) ($cr->cancelled_by ?? ''));
+                if ($cancelledBy === 'driver') {
+                    continue;
+                }
+                $recentCancelled[] = [
+                    'id' => $cr->id,
+                    'type' => $cr->ride_type ?: 'ride',
+                    'status' => 'cancelled',
+                    'cancelled_by' => $cancelledBy ?: 'rider',
+                    'reason' => $cr->cancellation_reason ?: 'Ride request was cancelled by customer.',
+                    'pickup_location' => $cr->pickup_location,
+                    'dropoff_location' => $cr->dropoff_location,
+                    'rider_name' => $cr->rider?->name ?? $cr->passenger_name ?? 'Rider',
+                    'cancelled_at' => ($cr->cancelled_at ?? $cr->updated_at)?->toIso8601String(),
+                ];
+            }
+        } catch (\Throwable $e) {
+            // Non-blocking
+        }
+
         return response()->json([
             'success' => true,
             'rides' => $items,
             'data' => $items,
+            'recent_cancelled' => $recentCancelled,
         ]);
     }
 

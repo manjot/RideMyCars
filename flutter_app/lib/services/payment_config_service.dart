@@ -53,6 +53,12 @@ class PaymentGatewayConfig {
     if (isCashActive) return 'cash';
     return 'authorizenet';
   }
+
+  /// Default payment method for the Ride tab ("Choose a ride"): Cash Direct Pay first.
+  String get defaultRideMethod {
+    if (isCashActive) return 'cash';
+    return firstActiveMethod;
+  }
 }
 
 class PaymentConfigService {
@@ -98,7 +104,7 @@ class PaymentConfigService {
             : rawData.containsKey('momo');
         final cashActive = active.containsKey('cash')
             ? (active['cash'] == true)
-            : rawData.containsKey('cash');
+            : (rawData.containsKey('cash') ? true : true);
 
         _cachedConfig = PaymentGatewayConfig(
           isStripeActive: stripeActive,

@@ -66,6 +66,9 @@ Route::get('/payment/gateways', [\App\Http\Controllers\AuthorizeNetController::c
 Route::get('/api/payment/gateways', [\App\Http\Controllers\AuthorizeNetController::class, 'getActiveGateways']);
 Route::post('/payment/authorizenet/charge', [\App\Http\Controllers\AuthorizeNetController::class, 'charge']);
 Route::post('/payment/authorizenet/authorize-hold', [\App\Http\Controllers\AuthorizeNetController::class, 'authorizeHold']);
+Route::post('/payment/authorizenet/pre-authorize', [\App\Http\Controllers\AuthorizeNetController::class, 'preAuthorizeRide'])->middleware(\App\Http\Middleware\ResolveApiUser::class);
+Route::post('/payment/momo/pre-authorize', [RideController::class, 'initiateMomoPreAuth'])->middleware(\App\Http\Middleware\ResolveApiUser::class);
+Route::post('/payment/momo/verify', [RideController::class, 'verifyMomoPreAuth'])->middleware(\App\Http\Middleware\ResolveApiUser::class);
 Route::post('/authorizenet/charge', [\App\Http\Controllers\AuthorizeNetController::class, 'charge']);
 Route::post('/authorizenet/authorize-hold', [\App\Http\Controllers\AuthorizeNetController::class, 'authorizeHold']);
 
@@ -206,6 +209,15 @@ Route::middleware(\App\Http\Middleware\ResolveApiUser::class)->group(function ()
     Route::post('/receipts/{id}/resend', [\App\Http\Controllers\ReceiptController::class, 'resend']);
 
 
+    // Universal FCM Token Registration (Riders, Drivers, Chauffeurs, Dispatchers)
+    Route::post('/fcm-token', [DriverApiController::class, 'updateFcmToken']);
+
+    // Support Tickets / Disputes & Claims (Rider & Driver Apps -> Admin Disputes & Claims)
+    Route::get('/support/tickets', [\App\Http\Controllers\Api\SupportDisputeController::class, 'index']);
+    Route::post('/support/tickets', [\App\Http\Controllers\Api\SupportDisputeController::class, 'store']);
+    Route::get('/disputes', [\App\Http\Controllers\Api\SupportDisputeController::class, 'index']);
+    Route::post('/disputes', [\App\Http\Controllers\Api\SupportDisputeController::class, 'store']);
+
     // Driver Dispatch & Operations
     Route::post('/driver/location', [DriverApiController::class, 'updateLocation']);
     Route::post('/driver/fcm-token', [DriverApiController::class, 'updateFcmToken']);
@@ -263,8 +275,17 @@ Route::middleware(\App\Http\Middleware\ResolveApiUser::class)->group(function ()
                 $dataArr = is_array($n->data) ? $n->data : [];
                 $targetRole = strtolower((string) ($dataArr['target_role'] ?? ''));
 
+                if ($t === 'admin_broadcast' || $t === 'announcement' || $t === 'support_update' || $t === 'vehicle_category_updated') {
+                    return $targetRole === '' || $targetRole === 'all' || $targetRole === 'driver';
+                }
+
                 if ($targetRole === 'rider') {
                     return false;
+                }
+
+                // Allow ride_cancelled and delivery_cancelled when explicitly targeted at the driver!
+                if (in_array($t, ['ride_cancelled', 'delivery_cancelled', 'cancelled'], true) && $targetRole === 'driver') {
+                    return true;
                 }
 
                 if (in_array($t, [
@@ -297,7 +318,7 @@ Route::middleware(\App\Http\Middleware\ResolveApiUser::class)->group(function ()
                 if ($isHire && !$chauffeurOnline) {
                     return false;
                 }
-                if ($isRideOrDel && !$driverOnline) {
+                if ($isRideOrDel && !$driverOnline && !($dp && $dp->is_live)) {
                     return false;
                 }
                 return true;

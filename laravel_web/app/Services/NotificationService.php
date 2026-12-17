@@ -65,7 +65,10 @@ class NotificationService
             try {
                 $dp = \App\Models\DriverProfile::where('user_id', $userId)->first();
                 if ($dp) {
-                    if ($isRideOrDeliveryRequest && !$dp->is_available) {
+                    $allowWhileBusy = !empty($data['allow_while_busy']) || !empty($data['is_queued_offer']);
+                    if ($isRideOrDeliveryRequest && !$dp->is_live) {
+                        $suppressDriverAlert = true;
+                    } elseif ($isRideOrDeliveryRequest && !$dp->is_available && !$allowWhileBusy) {
                         $suppressDriverAlert = true;
                     }
                     if ($isChauffeurHireRequest && !$dp->active_chauffeur_online) {
@@ -531,10 +534,12 @@ class NotificationService
                 'ride_id' => $ride->id,
                 'fare' => $rawFare,
                 'currency_code' => $currencyCode,
+                'vehicle_type' => $ride->vehicle_type,
                 'icon' => 'car',
                 'color' => 'indigo',
                 'target_role' => 'driver',
                 'recipient_user_id' => $driverId,
+                'allow_while_busy' => true,
             ]
         );
     }

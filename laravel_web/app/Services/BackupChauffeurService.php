@@ -139,8 +139,9 @@ class BackupChauffeurService
           ?? 'IND';
 
         $maxRadius = min($radius, 10.0);
+        $requestedCategory = DriverProfile::normalizeVehicleCategory($ride->vehicle_type);
 
-        // Calculate Haversine distance and filter strictly within 10 km in the same country
+        // Calculate Haversine distance and filter strictly within 10 km in the same country & matching vehicle category
         return $onlineDrivers->map(function ($driver) use ($pickupLat, $pickupLng) {
             $driver->distance_km = RideAssignmentService::haversineDistance(
                 $pickupLat,
@@ -150,7 +151,7 @@ class BackupChauffeurService
             );
             return $driver;
         })
-        ->filter(function ($d) use ($maxRadius, $rideCountry) {
+        ->filter(function ($d) use ($maxRadius, $rideCountry, $requestedCategory) {
             if (is_null($d->current_lat) || is_null($d->current_lng)) {
                 return false;
             }
@@ -163,6 +164,10 @@ class BackupChauffeurService
             }
 
             if ($driverCountry !== $rideCountry) {
+                return false;
+            }
+
+            if (!empty($requestedCategory) && $d->effective_vehicle_category !== $requestedCategory) {
                 return false;
             }
 

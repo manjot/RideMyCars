@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../core/api/api_client.dart';
 import '../core/constants/api_constants.dart';
+import '../core/services/local_notification_service.dart';
 import '../core/storage/token_storage.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -86,6 +87,7 @@ class AuthProvider extends ChangeNotifier {
       }
 
       notifyListeners();
+      LocalNotificationService.instance.registerFcmToken();
       return true;
     }
 
@@ -162,6 +164,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Login failed. Please verify your credentials.');
@@ -238,6 +241,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Registration failed.');
@@ -360,6 +364,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Verification failed. Please check the code.');
@@ -475,6 +480,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Verification failed. Please check the code.');
@@ -591,6 +597,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Google sign-in failed.');
@@ -658,6 +665,7 @@ class AuthProvider extends ChangeNotifier {
 
         _isLoading = false;
         notifyListeners();
+        LocalNotificationService.instance.registerFcmToken();
         return true;
       } else {
         _errorMessage = _extractErrorMessage(res.data, 'Apple sign-in failed.');

@@ -8,10 +8,18 @@ import 'providers/auth_provider.dart';
 import 'providers/country_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/ride_provider.dart';
+import 'screens/notifications/notifications_screen.dart';
 import 'screens/rides/my_rides_screen.dart';
 import 'screens/splash_screen.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+}
 
 void _handleNotificationPayload(String? payload) {
   if (payload == null || payload.isEmpty) return;
@@ -26,6 +34,10 @@ void _handleNotificationPayload(String? payload) {
         ),
       ),
     );
+  } else if (payload == 'open_notifications') {
+    navigatorKey.currentState?.push(
+      MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+    );
   }
 }
 
@@ -33,6 +45,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
       final type = (message.data['type'] ?? '').toString().toLowerCase();
       final title = (message.notification?.title ?? message.data['title'] ?? '').toString().toLowerCase();
@@ -43,6 +56,8 @@ void main() async {
           body.contains('rate your driver')) {
         final rideId = int.tryParse((message.data['ride_id'] ?? 0).toString()) ?? 0;
         _handleNotificationPayload('rate_ride:$rideId');
+      } else if (type == 'admin_broadcast' || type == 'announcement' || type == 'support_update') {
+        _handleNotificationPayload('open_notifications');
       }
     });
   } catch (e) {

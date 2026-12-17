@@ -30,21 +30,24 @@ class StatsOverviewWidget extends BaseWidget
         try {
             foreach (Ride::where('status', 'completed')->get() as $r) {
                 $fare = (float) ($r->fare ?: $r->total_amount ?: 0);
+                if ($fare <= 0) {
+                    continue;
+                }
                 $countryCode = strtoupper(trim($r->driver_country ?: $r->country ?: 'GHA'));
-                $curr = strtoupper(trim($r->currency ?: ($countryCode === 'USA' ? 'USD' : ($countryCode === 'IND' ? 'INR' : 'GHS'))));
-                $totalGhs += $curr === 'GHS' ? round($fare) : (float) CurrencyExchangeService::convert($fare, $curr, 'GHS');
-                $totalUsd += $curr === 'USD' ? round($fare) : (float) CurrencyExchangeService::convert($fare, $curr, 'USD');
+                $curr = \App\Services\CommissionReportService::resolveCurrency($r->currency ?: ($countryCode === 'USA' ? 'USD' : ($countryCode === 'IND' ? 'INR' : 'GHS')), $countryCode);
+                $totalGhs += \App\Services\CommissionReportService::toExactGhs($fare, $curr, $countryCode);
             }
 
             foreach (DriverBooking::where('booking_status', 'completed')->get() as $b) {
                 $price = (float) ($b->total_price ?? 0);
-                $curr = strtoupper(trim($b->currency ?: 'GHS'));
-                $totalGhs += $curr === 'GHS' ? round($price) : (float) CurrencyExchangeService::convert($price, $curr, 'GHS');
-                $totalUsd += $curr === 'USD' ? round($price) : (float) CurrencyExchangeService::convert($price, $curr, 'USD');
+                if ($price <= 0) {
+                    continue;
+                }
+                $totalGhs += \App\Services\CommissionReportService::toExactGhs($price, $b->currency ?: 'GHS');
             }
 
-            $totalGhs = round($totalGhs);
-            $totalUsd = round($totalUsd);
+            $totalGhs = round($totalGhs, 2);
+            $totalUsd = \App\Services\CommissionReportService::ghsToExactUsd($totalGhs);
 
             $activeRides = Ride::whereIn('status', ['pending', 'accepted', 'in_progress'])->count();
             $activeBookings = DriverBooking::whereIn('booking_status', ['pending', 'accepted', 'in_progress'])->count();
@@ -57,7 +60,7 @@ class StatsOverviewWidget extends BaseWidget
         }
 
         return [
-            Stat::make('Total Platform Revenue', 'GH₵ ' . number_format($totalGhs, 0) . ' ($' . number_format($totalUsd, 0) . ')')
+            Stat::make('Total Platform Revenue', \App\Services\CommissionReportService::formatGhs($totalGhs) . ' (' . \App\Services\CommissionReportService::formatUsd($totalUsd) . ')')
                 ->description('Completed rides & driver bookings (GHS & USD)')
                 ->descriptionIcon('heroicon-m-arrow-trending-up')
                 ->chart([12, 18, 25, 32, 45, 60, 85, $totalGhs > 0 ? (int)$totalGhs : 100])

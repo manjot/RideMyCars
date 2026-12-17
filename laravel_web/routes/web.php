@@ -282,11 +282,34 @@ Route::get('/contact-us', function () {
 });
 
 Route::post('/contact', function (\Illuminate\Http\Request $request) {
-    $request->validate([
+    $validated = $request->validate([
         'name' => 'required|string|max:255',
         'email' => 'required|email|max:255',
+        'phone' => 'nullable|string|max:40',
+        'subject' => 'nullable|string|max:255',
         'message' => 'required|string',
     ]);
+
+    try {
+        \App\Models\Dispute::ensureSupportColumnsExist();
+        $code = 'DSP-' . date('Y') . '-' . strtoupper(\Illuminate\Support\Str::random(5));
+        \App\Models\Dispute::create([
+            'dispute_code' => $code,
+            'user_id' => auth()->id(),
+            'reporter_role' => auth()->check() ? (auth()->user()->role === 'driver' ? 'driver' : 'rider') : 'guest',
+            'service_type' => 'feedback',
+            'category' => 'Website Contact Inquiry',
+            'subject' => $validated['subject'] ?? ('Contact from ' . $validated['name']),
+            'description' => "From: {$validated['name']}\n\n" . $validated['message'],
+            'contact_email' => $validated['email'],
+            'contact_phone' => $validated['phone'] ?? (auth()->user()?->phone),
+            'status' => 'submitted',
+            'is_within_72h' => true,
+            'deadline_at' => now()->addHours(72),
+        ]);
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::warning('Website contact dispute save warning: ' . $e->getMessage());
+    }
 
     return back()->with('success', 'Thank you for reaching out! Your message has been received by the RideMyCars support desk.');
 });
@@ -776,14 +799,10 @@ Route::get('/api/ride/categories', function (\Illuminate\Http\Request $request) 
     ]);
 });
 
-// Unified Ride Cancellation Endpoint (Supports Riders, Guests, Drivers & Admins)
-$unifiedCancelRideHandler = function ($id, \Illuminate\Http\Request $request) {
-    session()->forget('active_guest_ride_id');
-    return app(\App\Http\Controllers\Api\RideController::class)->updateStatus($request->merge(['status' => 'cancelled']), $id);
-};
-
-Route::match(['post', 'get', 'delete'], '/api/ride/{id}/cancel', $unifiedCancelRideHandler);
-Route::match(['post', 'get', 'delete'], '/api/rides/{id}/cancel', $unifiedCancelRideHandler);
+// Web Ride Cancellation Endpoint (POST only — never GET! Mobile /api/rides/{id}/cancel is handled by routes/api.php with ResolveApiUser)
+Route::post('/api/ride/{id}/cancel', function ($id, \Illuminate\Http\Request $request) {
+    return app(\App\Http\Controllers\Api\RideController::class)->cancel($request, $id);
+});
 
 Route::post('/ride/book', function (\Illuminate\Http\Request $request) {
     try {
@@ -809,7 +828,7 @@ Route::post('/ride/book', function (\Illuminate\Http\Request $request) {
         $riderId = auth()->id() ?? \App\Models\User::first()->id ?? 1;
 
         $digitalReceipt = 'REC-' . strtoupper(\Illuminate\Support\Str::random(8));
-        $paymentMethod = $request->payment_method ?? 'Credit Card';
+        $paymentMethod = $request->payment_method ?? 'cash';
         $rawAmount = floatval($request->amount);
 
         $stopsInput = $request->input('stops', []);

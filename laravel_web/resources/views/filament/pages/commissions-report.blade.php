@@ -21,6 +21,10 @@
                             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                             Live Auto-Updating Ledger
                         </span>
+                        <span class="px-3 py-1 text-xs font-semibold rounded-full"
+                              style="background: rgba(59, 130, 246, 0.22); color: #bfdbfe; border: 1px solid rgba(59, 130, 246, 0.4);">
+                            FX Rate: $1 = GH₵ {{ number_format($ghsPerUsdRate ?? 15.50, 2) }} • Ghana Time (GMT)
+                        </span>
                     </div>
                     <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight" style="color: #ffffff !important;">
                         Platform Commissions &amp; Driver Ledger
@@ -34,8 +38,8 @@
                          style="background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255, 255, 255, 0.18);">
                         <div class="text-xs uppercase font-bold tracking-wider" style="color: #fcd34d !important;">All-Time Platform Revenue</div>
                         <div class="text-2xl font-black mt-0.5" style="color: #ffffff !important;">
-                            GH₵ {{ number_format($metrics['all_time']['total_commission_ghs'] ?? $metrics['all_time']['total_commission'] ?? 0, 0) }}
-                            <span class="text-base font-bold" style="color: #93c5fd !important;">(${{ number_format($metrics['all_time']['total_commission_usd'] ?? 0, 0) }})</span>
+                            {{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['all_time']['total_commission_ghs'] ?? $metrics['all_time']['total_commission'] ?? 0)) }}
+                            <span class="text-base font-bold" style="color: #93c5fd !important;">(${{ number_format($metrics['all_time']['total_commission_usd'] ?? 0, 2) }})</span>
                         </div>
                         <div class="text-xs mt-0.5" style="color: #cbd5e1 !important;">{{ $metrics['all_time']['trips_count'] ?? 0 }} total completed trips</div>
                     </div>
@@ -54,20 +58,20 @@
                 </div>
                 <div class="mt-3">
                     <div class="text-2xl font-black text-gray-900 dark:text-white">
-                        GH₵ {{ number_format($metrics['daily']['total_commission_ghs'] ?? $metrics['daily']['total_commission'] ?? 0, 0) }}
-                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['daily']['total_commission_usd'] ?? 0, 0) }})</span>
+                        {{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['daily']['total_commission_ghs'] ?? $metrics['daily']['total_commission'] ?? 0)) }}
+                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['daily']['total_commission_usd'] ?? 0, 2) }})</span>
                     </div>
                     @php
                         $dayDiffGhs = ($metrics['daily']['total_commission_ghs'] ?? 0) - ($metrics['yesterday']['total_commission_ghs'] ?? 0);
                         $dayDiffUsd = ($metrics['daily']['total_commission_usd'] ?? 0) - ($metrics['yesterday']['total_commission_usd'] ?? 0);
                     @endphp
                     <div class="mt-1 text-xs font-bold {{ $dayDiffGhs >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400' }}">
-                        {{ $dayDiffGhs >= 0 ? '+' : '-' }}GH₵ {{ number_format(abs($dayDiffGhs), 0) }} ({{ $dayDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($dayDiffUsd), 0) }}) vs yesterday
+                        {{ $dayDiffGhs >= 0 ? '+' : '-' }}{{ \App\Services\CommissionReportService::formatGhs(abs($dayDiffGhs)) }} ({{ $dayDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($dayDiffUsd), 2) }}) vs yesterday
                     </div>
                 </div>
                 <div class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-500 dark:text-gray-400">
                     <span>{{ $metrics['daily']['trips_count'] ?? 0 }} trips today</span>
-                    <span class="text-amber-600 dark:text-amber-400 font-semibold">GH₵ {{ number_format($metrics['daily']['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($metrics['daily']['cash_commission_usd'] ?? 0, 0) }}) cash commission</span>
+                    <span class="text-amber-600 dark:text-amber-400 font-semibold">{{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['daily']['cash_commission_ghs'] ?? 0)) }} (${{ number_format($metrics['daily']['cash_commission_usd'] ?? 0, 2) }}) cash commission</span>
                 </div>
             </div>
 
@@ -79,20 +83,20 @@
                 </div>
                 <div class="mt-3">
                     <div class="text-2xl font-black text-gray-900 dark:text-white">
-                        GH₵ {{ number_format($metrics['weekly']['total_commission_ghs'] ?? $metrics['weekly']['total_commission'] ?? 0, 0) }}
-                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['weekly']['total_commission_usd'] ?? 0, 0) }})</span>
+                        {{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['weekly']['total_commission_ghs'] ?? $metrics['weekly']['total_commission'] ?? 0)) }}
+                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['weekly']['total_commission_usd'] ?? 0, 2) }})</span>
                     </div>
                     @php
                         $weekDiffGhs = ($metrics['weekly']['total_commission_ghs'] ?? 0) - ($metrics['last_week']['total_commission_ghs'] ?? 0);
                         $weekDiffUsd = ($metrics['weekly']['total_commission_usd'] ?? 0) - ($metrics['last_week']['total_commission_usd'] ?? 0);
                     @endphp
                     <div class="mt-1 text-xs font-bold {{ $weekDiffGhs >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400' }}">
-                        {{ $weekDiffGhs >= 0 ? '+' : '-' }}GH₵ {{ number_format(abs($weekDiffGhs), 0) }} ({{ $weekDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($weekDiffUsd), 0) }}) vs last week
+                        {{ $weekDiffGhs >= 0 ? '+' : '-' }}{{ \App\Services\CommissionReportService::formatGhs(abs($weekDiffGhs)) }} ({{ $weekDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($weekDiffUsd), 2) }}) vs last week
                     </div>
                 </div>
                 <div class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-500 dark:text-gray-400">
                     <span>{{ $metrics['weekly']['trips_count'] ?? 0 }} trips this week</span>
-                    <span class="font-semibold text-gray-700 dark:text-gray-300">GH₵ {{ number_format($metrics['weekly']['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($metrics['weekly']['gross_volume_usd'] ?? 0, 0) }}) gross volume</span>
+                    <span class="font-semibold text-gray-700 dark:text-gray-300">{{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['weekly']['gross_volume_ghs'] ?? 0)) }} (${{ number_format($metrics['weekly']['gross_volume_usd'] ?? 0, 2) }}) gross volume</span>
                 </div>
             </div>
 
@@ -100,24 +104,24 @@
             <div class="bg-white dark:bg-gray-800 rounded-2xl p-5 border border-gray-100 dark:border-gray-700/60 shadow-sm hover:shadow-md transition">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">Monthly Commissions</span>
-                    <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{{ now()->format('M Y') }}</span>
+                    <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{{ \App\Services\CommissionReportService::nowGhana()->format('M Y') }}</span>
                 </div>
                 <div class="mt-3">
                     <div class="text-2xl font-black text-gray-900 dark:text-white">
-                        GH₵ {{ number_format($metrics['monthly']['total_commission_ghs'] ?? $metrics['monthly']['total_commission'] ?? 0, 0) }}
-                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['monthly']['total_commission_usd'] ?? 0, 0) }})</span>
+                        {{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['monthly']['total_commission_ghs'] ?? $metrics['monthly']['total_commission'] ?? 0)) }}
+                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['monthly']['total_commission_usd'] ?? 0, 2) }})</span>
                     </div>
                     @php
                         $monthDiffGhs = ($metrics['monthly']['total_commission_ghs'] ?? 0) - ($metrics['last_month']['total_commission_ghs'] ?? 0);
                         $monthDiffUsd = ($metrics['monthly']['total_commission_usd'] ?? 0) - ($metrics['last_month']['total_commission_usd'] ?? 0);
                     @endphp
                     <div class="mt-1 text-xs font-bold {{ $monthDiffGhs >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400' }}">
-                        {{ $monthDiffGhs >= 0 ? '+' : '-' }}GH₵ {{ number_format(abs($monthDiffGhs), 0) }} ({{ $monthDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($monthDiffUsd), 0) }}) vs last month
+                        {{ $monthDiffGhs >= 0 ? '+' : '-' }}{{ \App\Services\CommissionReportService::formatGhs(abs($monthDiffGhs)) }} ({{ $monthDiffUsd >= 0 ? '+' : '-' }}${{ number_format(abs($monthDiffUsd), 2) }}) vs last month
                     </div>
                 </div>
                 <div class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-500 dark:text-gray-400">
                     <span>{{ $metrics['monthly']['trips_count'] ?? 0 }} trips this month</span>
-                    <span class="font-semibold text-gray-700 dark:text-gray-300">GH₵ {{ number_format($metrics['monthly']['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($metrics['monthly']['gross_volume_usd'] ?? 0, 0) }}) gross volume</span>
+                    <span class="font-semibold text-gray-700 dark:text-gray-300">{{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['monthly']['gross_volume_ghs'] ?? 0)) }} (${{ number_format($metrics['monthly']['gross_volume_usd'] ?? 0, 2) }}) gross volume</span>
                 </div>
             </div>
 
@@ -125,20 +129,20 @@
             <div class="bg-white dark:bg-gray-800 rounded-2xl p-5 border border-gray-100 dark:border-gray-700/60 shadow-sm hover:shadow-md transition">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">Yearly Commissions</span>
-                    <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">{{ now()->format('Y') }}</span>
+                    <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">{{ \App\Services\CommissionReportService::nowGhana()->format('Y') }}</span>
                 </div>
                 <div class="mt-3">
                     <div class="text-2xl font-black text-gray-900 dark:text-white">
-                        GH₵ {{ number_format($metrics['yearly']['total_commission_ghs'] ?? $metrics['yearly']['total_commission'] ?? 0, 0) }}
-                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['yearly']['total_commission_usd'] ?? 0, 0) }})</span>
+                        {{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['yearly']['total_commission_ghs'] ?? $metrics['yearly']['total_commission'] ?? 0)) }}
+                        <span class="text-sm font-bold text-blue-600 dark:text-blue-400">(${{ number_format($metrics['yearly']['total_commission_usd'] ?? 0, 2) }})</span>
                     </div>
                     <div class="mt-1 text-xs font-semibold text-gray-400">
                         Annual total commission revenue
                     </div>
                 </div>
                 <div class="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-500 dark:text-gray-400">
-                    <span>{{ $metrics['yearly']['trips_count'] ?? 0 }} trips in {{ now()->format('Y') }}</span>
-                    <span class="font-semibold text-amber-600 dark:text-amber-400">GH₵ {{ number_format($metrics['yearly']['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($metrics['yearly']['cash_commission_usd'] ?? 0, 0) }}) cash commission</span>
+                    <span>{{ $metrics['yearly']['trips_count'] ?? 0 }} trips in {{ \App\Services\CommissionReportService::nowGhana()->format('Y') }}</span>
+                    <span class="font-semibold text-amber-600 dark:text-amber-400">{{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['yearly']['cash_commission_ghs'] ?? 0)) }} (${{ number_format($metrics['yearly']['cash_commission_usd'] ?? 0, 2) }}) cash commission</span>
                 </div>
             </div>
 
@@ -163,7 +167,7 @@
             </div>
             <div class="flex items-center gap-4 text-xs font-semibold text-amber-900 dark:text-amber-200">
                 <div class="text-right">
-                    <div>Cash Deductions (Month): <span class="font-bold">GH₵ {{ number_format($metrics['monthly']['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($metrics['monthly']['cash_commission_usd'] ?? 0, 0) }})</span></div>
+                    <div>Cash Deductions (Month): <span class="font-bold">{{ \App\Services\CommissionReportService::formatGhs((float) ($metrics['monthly']['cash_commission_ghs'] ?? 0)) }} (${{ number_format($metrics['monthly']['cash_commission_usd'] ?? 0, 2) }})</span></div>
                     <div class="text-amber-600 dark:text-amber-400">{{ $metrics['monthly']['cash_trips_count'] ?? 0 }} cash transactions</div>
                 </div>
             </div>
@@ -248,12 +252,12 @@
                                     </td>
                                     <td class="py-2.5 px-3 text-gray-600 dark:text-gray-300">{{ $row['trips_count'] }}</td>
                                     <td class="py-2.5 px-3 text-gray-600 dark:text-gray-300">
-                                        GH₵ {{ number_format($row['gross_volume_ghs'] ?? $row['gross_volume'] ?? 0, 0) }}
-                                        <span class="text-gray-400">(${{ number_format($row['gross_volume_usd'] ?? 0, 0) }})</span>
+                                        {{ \App\Services\CommissionReportService::formatGhs((float) ($row['gross_volume_ghs'] ?? $row['gross_volume'] ?? 0)) }}
+                                        <span class="text-gray-400">(${{ number_format($row['gross_volume_usd'] ?? 0, 2) }})</span>
                                     </td>
                                     <td class="py-2.5 px-3 text-right text-emerald-600 dark:text-emerald-400 font-bold">
-                                        GH₵ {{ number_format($row['total_commission_ghs'] ?? $row['total_commission'] ?? 0, 0) }}
-                                        <span class="text-blue-600 dark:text-blue-400">(${{ number_format($row['total_commission_usd'] ?? 0, 0) }})</span>
+                                        {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? $row['total_commission'] ?? 0)) }}
+                                        <span class="text-blue-600 dark:text-blue-400">(${{ number_format($row['total_commission_usd'] ?? 0, 2) }})</span>
                                     </td>
                                 </tr>
                                 @endforeach
@@ -291,12 +295,12 @@
                                     </td>
                                     <td class="py-2.5 px-3 text-gray-600 dark:text-gray-300">{{ $row['trips_count'] }}</td>
                                     <td class="py-2.5 px-3 text-amber-600 dark:text-amber-400">
-                                        GH₵ {{ number_format($row['cash_commission_ghs'] ?? $row['cash_commission'] ?? 0, 0) }}
-                                        <span class="text-gray-400">(${{ number_format($row['cash_commission_usd'] ?? 0, 0) }})</span>
+                                        {{ \App\Services\CommissionReportService::formatGhs((float) ($row['cash_commission_ghs'] ?? $row['cash_commission'] ?? 0)) }}
+                                        <span class="text-gray-400">(${{ number_format($row['cash_commission_usd'] ?? 0, 2) }})</span>
                                     </td>
                                     <td class="py-2.5 px-3 text-right text-emerald-600 dark:text-emerald-400 font-bold">
-                                        GH₵ {{ number_format($row['total_commission_ghs'] ?? $row['total_commission'] ?? 0, 0) }}
-                                        <span class="text-blue-600 dark:text-blue-400">(${{ number_format($row['total_commission_usd'] ?? 0, 0) }})</span>
+                                        {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? $row['total_commission'] ?? 0)) }}
+                                        <span class="text-blue-600 dark:text-blue-400">(${{ number_format($row['total_commission_usd'] ?? 0, 2) }})</span>
                                     </td>
                                 </tr>
                                 @endforeach
@@ -342,16 +346,16 @@
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300 font-semibold">{{ $row['trips_count'] }}</td>
                             <td class="py-3 px-4 text-amber-600 dark:text-amber-400">{{ $row['cash_trips_count'] }}</td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300">
-                                GH₵ {{ number_format($row['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['gross_volume_ghs'] ?? 0)) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-amber-600 dark:text-amber-400 font-semibold">
-                                GH₵ {{ number_format($row['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['cash_commission_ghs'] ?? 0)) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-blue-600 dark:text-blue-400 font-semibold">
-                                GH₵ {{ number_format($row['online_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['online_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['online_commission_ghs'] ?? 0)) }} (${{ number_format($row['online_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                                GH₵ {{ number_format($row['total_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['total_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? 0)) }} (${{ number_format($row['total_commission_usd'] ?? 0, 2) }})
                             </td>
                         </tr>
                         @endforeach
@@ -391,16 +395,16 @@
                             </td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300 font-semibold">{{ $row['trips_count'] }}</td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300">
-                                GH₵ {{ number_format($row['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['gross_volume_ghs'] ?? 0)) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-amber-600 dark:text-amber-400 font-semibold">
-                                GH₵ {{ number_format($row['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['cash_commission_ghs'] ?? 0)) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-blue-600 dark:text-blue-400 font-semibold">
-                                GH₵ {{ number_format($row['online_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['online_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['online_commission_ghs'] ?? 0)) }} (${{ number_format($row['online_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                                GH₵ {{ number_format($row['total_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['total_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? 0)) }} (${{ number_format($row['total_commission_usd'] ?? 0, 2) }})
                             </td>
                         </tr>
                         @endforeach
@@ -440,16 +444,16 @@
                             </td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300 font-semibold">{{ $row['trips_count'] }}</td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300">
-                                GH₵ {{ number_format($row['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['gross_volume_ghs'] ?? 0)) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-amber-600 dark:text-amber-400 font-semibold">
-                                GH₵ {{ number_format($row['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['cash_commission_ghs'] ?? 0)) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-blue-600 dark:text-blue-400 font-semibold">
-                                GH₵ {{ number_format($row['online_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['online_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['online_commission_ghs'] ?? 0)) }} (${{ number_format($row['online_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                                GH₵ {{ number_format($row['total_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['total_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? 0)) }} (${{ number_format($row['total_commission_usd'] ?? 0, 2) }})
                             </td>
                         </tr>
                         @endforeach
@@ -489,16 +493,16 @@
                             </td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300 font-semibold">{{ $row['trips_count'] }}</td>
                             <td class="py-3 px-4 text-gray-700 dark:text-gray-300">
-                                GH₵ {{ number_format($row['gross_volume_ghs'] ?? 0, 0) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['gross_volume_ghs'] ?? 0)) }} (${{ number_format($row['gross_volume_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-amber-600 dark:text-amber-400 font-semibold">
-                                GH₵ {{ number_format($row['cash_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['cash_commission_ghs'] ?? 0)) }} (${{ number_format($row['cash_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-blue-600 dark:text-blue-400 font-semibold">
-                                GH₵ {{ number_format($row['online_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['online_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['online_commission_ghs'] ?? 0)) }} (${{ number_format($row['online_commission_usd'] ?? 0, 2) }})
                             </td>
                             <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                                GH₵ {{ number_format($row['total_commission_ghs'] ?? 0, 0) }} (${{ number_format($row['total_commission_usd'] ?? 0, 0) }})
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($row['total_commission_ghs'] ?? 0)) }} (${{ number_format($row['total_commission_usd'] ?? 0, 2) }})
                             </td>
                         </tr>
                         @endforeach
@@ -541,7 +545,7 @@
                 <table class="w-full text-left text-xs">
                     <thead class="bg-gray-50 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 uppercase">
                         <tr>
-                            <th class="py-3 px-3">Date &amp; Time</th>
+                            <th class="py-3 px-3">Date &amp; Time (Ghana GMT)</th>
                             <th class="py-3 px-3">Driver</th>
                             <th class="py-3 px-3">Vertical</th>
                             <th class="py-3 px-3">Trip Reference</th>
@@ -598,15 +602,15 @@
                                 @endif
                             </td>
                             <td class="py-3 px-3 text-gray-800 dark:text-gray-200 font-semibold">
-                                GH₵ {{ number_format($item['gross_fare_ghs'] ?? $item['gross_fare'] ?? 0, 0) }}
-                                <span class="text-gray-400">(${{ number_format($item['gross_fare_usd'] ?? 0, 0) }})</span>
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($item['gross_fare_ghs'] ?? $item['gross_fare'] ?? 0)) }}
+                                <span class="text-gray-400">(${{ number_format($item['gross_fare_usd'] ?? 0, 2) }})</span>
                             </td>
                             <td class="py-3 px-3 text-gray-500 dark:text-gray-400">
                                 {{ number_format($item['commission_rate'], 0) }}%
                             </td>
                             <td class="py-3 px-3 font-bold text-emerald-600 dark:text-emerald-400">
-                                GH₵ {{ number_format($item['commission_amount_ghs'] ?? $item['commission_amount'] ?? 0, 0) }}
-                                <span class="text-blue-600 dark:text-blue-400">(${{ number_format($item['commission_amount_usd'] ?? 0, 0) }})</span>
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($item['commission_amount_ghs'] ?? $item['commission_amount'] ?? 0)) }}
+                                <span class="text-blue-600 dark:text-blue-400">(${{ number_format($item['commission_amount_usd'] ?? 0, 2) }})</span>
                             </td>
                             <td class="py-3 px-3 text-right">
                                 @if($item['is_cash'])
@@ -669,8 +673,8 @@
                                 <div class="text-[10px] text-gray-400">{{ $od['driver_email'] }}</div>
                             </td>
                             <td class="py-3 px-4 font-black text-rose-600 dark:text-rose-400 text-sm">
-                                GH₵ {{ number_format($od['commission_ghs'] ?? 0, 0) }}
-                                <span class="text-xs text-gray-400 font-semibold">(${{ number_format($od['commission_usd'] ?? 0, 0) }})</span>
+                                {{ \App\Services\CommissionReportService::formatGhs((float) ($od['commission_ghs'] ?? 0)) }}
+                                <span class="text-xs text-gray-400 font-semibold">(${{ number_format($od['commission_usd'] ?? 0, 2) }})</span>
                             </td>
                             <td class="py-3 px-4 text-gray-600 dark:text-gray-300">
                                 {{ $od['threshold_reached_at'] }}

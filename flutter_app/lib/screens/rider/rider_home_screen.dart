@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/api/api_client.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/driver_model.dart';
 import '../../models/ride_category_model.dart';
@@ -25,6 +29,7 @@ import '../delivery/delivery_booking_screen.dart';
 import '../driver/driver_detail_screen.dart';
 import '../driver/hire_driver_catalog_screen.dart';
 import '../notifications/notifications_screen.dart';
+import '../payment/card_details_screen.dart';
 import '../rent/rental_catalog_screen.dart';
 import '../rent/rental_detail_screen.dart';
 import '../rides/my_rides_screen.dart';
@@ -93,7 +98,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   String? _officeAddress;
   double? _officeLat;
   double? _officeLng;
-  String _paymentMethod = PaymentConfigService.currentConfig.firstActiveMethod;
+  String _paymentMethod = PaymentConfigService.currentConfig.defaultRideMethod;
   String? _momoPhone;
   String _momoNetwork = 'MTN';
   String? _cardLast4;
@@ -162,8 +167,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   void initState() {
     super.initState();
     PaymentConfigService.getPaymentGateways().then((cfg) {
-      if (mounted && !cfg.isMethodActive(_paymentMethod)) {
-        setState(() => _paymentMethod = cfg.firstActiveMethod);
+      if (mounted) {
+        if (!cfg.isMethodActive(_paymentMethod)) {
+          setState(() => _paymentMethod = cfg.defaultRideMethod);
+        }
       }
     });
     for (final node in [
@@ -199,6 +206,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
       rideProv.startActiveRidePolling();
       rideProv.fetchCategories(country: countryProv.selectedCountryCode);
       Provider.of<NotificationProvider>(context, listen: false).startPolling();
+      LocalNotificationService.instance.registerFcmToken();
       WalletService.getBalance();
       _getCurrentLocation();
       _fetchRentalVehicles(country: countryProv.selectedCountryCode);
@@ -1038,6 +1046,23 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
     final notifs = Provider.of<NotificationProvider>(context);
     final countryProv = Provider.of<CountryProvider>(context);
 
+    // If a ride is cancelled by the driver/system while the rider is on Home, show & clear it cleanly so it never leaks into a future booking
+    if (rideProv.cancellationNotification != null && ModalRoute.of(context)?.isCurrent == true) {
+      final notif = Map<String, dynamic>.from(rideProv.cancellationNotification!);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        rideProv.clearCancellationNotification();
+        final isCompleted = notif['type'] == 'ride_completed';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${notif['title'] ?? (isCompleted ? 'Ride Completed' : 'Ride Update')}: ${notif['message'] ?? ''}'),
+            backgroundColor: isCompleted ? AppColors.success : AppColors.danger,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      });
+    }
+
     if (_lastCountryCode != countryProv.selectedCountryCode) {
       _lastCountryCode = countryProv.selectedCountryCode;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1463,8 +1488,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
         _paymentMethod = res.method;
         _momoPhone = res.momoPhone;
         _momoNetwork = res.momoNetwork ?? _momoNetwork;
-        if (res.cardLast4 != null && res.cardLast4!.isNotEmpty) {
-          _cardLast4 = res.cardLast4;
+        // Always require fresh Card Details authorization page before dispatching a card ride
+        _cardLast4 = null;
+        if (res.cardHolderName != null && res.cardHolderName!.isNotEmpty) {
           _cardHolderName = res.cardHolderName;
         }
       });
@@ -1513,371 +1539,277 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   Future<Map<String, String>?> _showPreRideMomoPaymentDialog({
     required double amount,
     required String currencySymbol,
+    required String currencyCode,
   }) async {
     final phoneCtrl = TextEditingController(text: _momoPhone ?? '');
-    final pinCtrl = TextEditingController();
     String selectedNet = _momoNetwork;
     String? errText;
-    final txRef = 'MOMO-RIDE-${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      await LocalNotificationService.instance.showNotification(
-        id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        title: '📲 $selectedNet MoMo Ride Payment Prompt',
-        body: 'Authorize ride payment of $currencySymbol${amount.toStringAsFixed(0)} ($txRef) using your 4-digit MoMo PIN.',
-        force: true,
-      );
-    } catch (_) {}
+    String? infoText;
+    String? activeTxRef;
+    String? checkoutUrl;
+    bool isInitiating = false;
+    bool isVerifying = false;
 
     final res = await showDialog<Map<String, String>>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.surfaceDark,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: const BorderSide(color: Color(0xFFFFDC00), width: 1.5),
-          ),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFDC00).withOpacity(0.18),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.phonelink_lock_rounded, color: Color(0xFFFFDC00), size: 22),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text(
-                  'Complete MoMo Payment',
-                  style: TextStyle(color: AppColors.textLight, fontSize: 16, fontWeight: FontWeight.w900),
-                ),
-              ),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        builder: (ctx, setDialogState) {
+          Future<void> initiatePrompt() async {
+            final ph = phoneCtrl.text.trim();
+            if (ph.replaceAll(RegExp(r'\D'), '').length < 9) {
+              setDialogState(() => errText = 'Please enter a valid Mobile Money phone number.');
+              return;
+            }
+            setDialogState(() {
+              isInitiating = true;
+              errText = null;
+              infoText = null;
+            });
+            try {
+              final r = await ApiClient().dio.post(
+                ApiConstants.momoPreAuth,
+                data: {
+                  'amount': amount,
+                  'currency': currencyCode,
+                  'momo_phone': ph,
+                  'momo_network': selectedNet,
+                },
+              );
+              if (r.statusCode == 200 && r.data is Map && r.data['success'] == true) {
+                final ref = r.data['transaction_ref']?.toString() ?? r.data['token']?.toString();
+                final url = r.data['checkout_url']?.toString();
+                setDialogState(() {
+                  activeTxRef = ref;
+                  checkoutUrl = url;
+                  infoText = r.data['message']?.toString() ??
+                      'Payment prompt sent to $ph ($selectedNet). Complete payment, then tap Verify & Request Ride.';
+                });
+                if (url != null && url.isNotEmpty) {
+                  final uri = Uri.tryParse(url);
+                  if (uri != null && await canLaunchUrl(uri)) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                }
+              } else {
+                setDialogState(() {
+                  errText = (r.data is Map && r.data['message'] != null)
+                      ? r.data['message'].toString()
+                      : 'Could not send MoMo payment prompt. Please try again.';
+                });
+              }
+            } on DioException catch (e) {
+              setDialogState(() {
+                errText = (e.response?.data is Map && e.response?.data['message'] != null)
+                    ? e.response!.data['message'].toString()
+                    : 'Unable to reach Mobile Money gateway. Please retry.';
+              });
+            } catch (_) {
+              setDialogState(() => errText = 'Error sending MoMo payment prompt.');
+            } finally {
+              setDialogState(() => isInitiating = false);
+            }
+          }
+
+          Future<void> verifyPayment() async {
+            if (activeTxRef == null || activeTxRef!.isEmpty) return;
+            setDialogState(() {
+              isVerifying = true;
+              errText = null;
+            });
+            try {
+              final r = await ApiClient().dio.post(
+                ApiConstants.momoVerify,
+                data: {'transaction_ref': activeTxRef},
+              );
+              if (r.statusCode == 200 && r.data is Map && r.data['paid'] == true) {
+                if (ctx.mounted) {
+                  Navigator.pop(ctx, {
+                    'phone': phoneCtrl.text.trim(),
+                    'network': selectedNet,
+                    'tx_ref': activeTxRef!,
+                  });
+                }
+                return;
+              }
+              setDialogState(() {
+                errText = (r.data is Map && r.data['message'] != null)
+                    ? r.data['message'].toString()
+                    : 'Payment not confirmed yet. Please approve the MoMo prompt on your phone first.';
+              });
+            } on DioException catch (e) {
+              setDialogState(() {
+                errText = (e.response?.data is Map && e.response?.data['message'] != null)
+                    ? e.response!.data['message'].toString()
+                    : 'Could not verify payment status yet. Please retry.';
+              });
+            } catch (_) {
+              setDialogState(() => errText = 'Error verifying payment status.');
+            } finally {
+              setDialogState(() => isVerifying = false);
+            }
+          }
+
+          return AlertDialog(
+            backgroundColor: AppColors.surfaceDark,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: const BorderSide(color: Color(0xFFFFDC00), width: 1.5),
+            ),
+            title: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.backgroundDark,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
+                    color: const Color(0xFFFFDC00).withOpacity(0.18),
+                    shape: BoxShape.circle,
                   ),
+                  child: const Icon(Icons.phonelink_lock_rounded, color: Color(0xFFFFDC00), size: 22),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
                   child: Text(
-                    'Please complete Mobile Money payment of $currencySymbol${amount.toStringAsFixed(0)} before your ride request is dispatched to nearby drivers.',
-                    style: const TextStyle(color: AppColors.textLight, fontSize: 12.5, height: 1.4),
+                    'MoMo Payment Required',
+                    style: TextStyle(color: AppColors.textLight, fontSize: 16, fontWeight: FontWeight.w900),
                   ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: ['MTN', 'Telecel', 'AirtelTigo'].map((net) {
-                    final sel = selectedNet == net;
-                    return Expanded(
-                      child: GestureDetector(
-                        onTap: () => setDialogState(() => selectedNet = net),
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: sel ? const Color(0xFFFFDC00).withOpacity(0.18) : AppColors.backgroundDark,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: sel ? const Color(0xFFFFDC00) : Colors.white12),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            net,
-                            style: TextStyle(
-                              color: sel ? const Color(0xFFFFDC00) : Colors.white70,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.backgroundDark,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Text(
+                      'Complete Mobile Money payment of $currencySymbol${amount.toStringAsFixed(0)} before your ride request is issued to nearby drivers.',
+                      style: const TextStyle(color: AppColors.textLight, fontSize: 12.5, height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: ['MTN', 'Telecel', 'AirtelTigo'].map((net) {
+                      final sel = selectedNet == net;
+                      return Expanded(
+                        child: GestureDetector(
+                          onTap: activeTxRef == null ? () => setDialogState(() => selectedNet = net) : null,
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            decoration: BoxDecoration(
+                              color: sel ? const Color(0xFFFFDC00).withOpacity(0.18) : AppColors.backgroundDark,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: sel ? const Color(0xFFFFDC00) : Colors.white12),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              net,
+                              style: TextStyle(
+                                color: sel ? const Color(0xFFFFDC00) : Colors.white70,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
-                  decoration: InputDecoration(
-                    labelText: 'MoMo Mobile Number',
-                    labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 12),
-                    hintText: 'e.g. 024 123 4567',
-                    hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
-                    filled: true,
-                    fillColor: AppColors.backgroundDark,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Colors.white24),
-                    ),
+                      );
+                    }).toList(),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: pinCtrl,
-                  obscureText: true,
-                  maxLength: 4,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 8),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    labelText: '4-Digit MoMo PIN',
-                    labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 12, letterSpacing: 0),
-                    hintText: '• • • •',
-                    hintStyle: const TextStyle(color: Colors.white38, letterSpacing: 6),
-                    filled: true,
-                    fillColor: AppColors.backgroundDark,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Colors.white24),
-                    ),
-                  ),
-                ),
-                if (errText != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    errText!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, null),
-              child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.bold)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final ph = phoneCtrl.text.trim();
-                final pin = pinCtrl.text.trim();
-                if (ph.length < 8) {
-                  setDialogState(() => errText = 'Please enter a valid MoMo phone number.');
-                  return;
-                }
-                if (pin.length < 4) {
-                  setDialogState(() => errText = 'Please enter your 4-digit MoMo PIN to pay.');
-                  return;
-                }
-                Navigator.pop(ctx, {
-                  'phone': ph,
-                  'network': selectedNet,
-                  'tx_ref': txRef,
-                });
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              child: const Text('Authorize & Pay', style: TextStyle(fontWeight: FontWeight.w900)),
-            ),
-          ],
-        ),
-      ),
-    );
-    return res;
-  }
-
-  Future<Map<String, String>?> _showPreRideCardDetailsSheet({
-    required double amount,
-    required String currencySymbol,
-    required String gatewayLabel,
-  }) async {
-    final holderCtrl = TextEditingController(text: _cardHolderName ?? '');
-    final numberCtrl = TextEditingController();
-    final expiryCtrl = TextEditingController();
-    final cvvCtrl = TextEditingController();
-    String? errText;
-
-    final res = await showModalBottomSheet<Map<String, String>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Container(
-          padding: EdgeInsets.only(
-            top: 18,
-            left: 20,
-            right: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          decoration: const BoxDecoration(
-            color: Color(0xFF0F172A),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-                  ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.credit_card_rounded, color: Color(0xFF38BDF8), size: 22),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Card Details ($gatewayLabel)',
-                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900),
-                        ),
-                      ],
-                    ),
-                    GestureDetector(
-                      onTap: () => Navigator.pop(ctx, null),
-                      child: const Icon(Icons.close, color: Colors.white70, size: 20),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Amount to Authorize', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                      Text(
-                        '$currencySymbol${amount.toStringAsFixed(0)}',
-                        style: const TextStyle(color: Color(0xFFFFDC00), fontSize: 18, fontWeight: FontWeight.w900),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: holderCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                  decoration: InputDecoration(
-                    labelText: 'Cardholder Full Name',
-                    labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
-                    hintText: 'e.g. John Mensah',
-                    hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
-                    filled: true,
-                    fillColor: const Color(0xFF1E293B),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: numberCtrl,
-                  keyboardType: TextInputType.number,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 1.2),
-                  decoration: InputDecoration(
-                    labelText: 'Card Number',
-                    labelStyle: const TextStyle(color: Colors.white60, fontSize: 12, letterSpacing: 0),
-                    hintText: '4532 •••• •••• ••••',
-                    hintStyle: const TextStyle(color: Colors.white30, fontSize: 12, letterSpacing: 0),
-                    filled: true,
-                    fillColor: const Color(0xFF1E293B),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: expiryCtrl,
-                        keyboardType: TextInputType.datetime,
-                        style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                        decoration: InputDecoration(
-                          labelText: 'Expiry (MM/YY)',
-                          labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
-                          hintText: '08/28',
-                          hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
-                          filled: true,
-                          fillColor: const Color(0xFF1E293B),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: cvvCtrl,
-                        keyboardType: TextInputType.number,
-                        obscureText: true,
-                        style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                        decoration: InputDecoration(
-                          labelText: 'CVV',
-                          labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
-                          hintText: '123',
-                          hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
-                          filled: true,
-                          fillColor: const Color(0xFF1E293B),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (errText != null) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    errText!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.bold),
+                  TextField(
+                    controller: phoneCtrl,
+                    enabled: activeTxRef == null,
+                    keyboardType: TextInputType.phone,
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                    decoration: InputDecoration(
+                      labelText: 'MoMo Mobile Number',
+                      labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                      hintText: 'e.g. 024 123 4567',
+                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                      filled: true,
+                      fillColor: AppColors.backgroundDark,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Colors.white24),
+                      ),
+                    ),
                   ),
+                  if (infoText != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.info.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.info.withOpacity(0.4)),
+                      ),
+                      child: Text(infoText!, style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.35)),
+                    ),
+                  ],
+                  if (checkoutUrl != null && checkoutUrl!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final uri = Uri.tryParse(checkoutUrl!);
+                        if (uri != null && await canLaunchUrl(uri)) {
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        }
+                      },
+                      icon: const Icon(Icons.open_in_new_rounded, color: AppColors.primary, size: 16),
+                      label: const Text('Re-open MoMo Payment Prompt', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 12)),
+                    ),
+                  ],
+                  if (errText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errText!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ],
                 ],
-                const SizedBox(height: 18),
-                SizedBox(
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      final rawNum = numberCtrl.text.replaceAll(RegExp(r'\D'), '');
-                      if (rawNum.length < 12 || expiryCtrl.text.trim().isEmpty || cvvCtrl.text.trim().length < 3) {
-                        setSheetState(() => errText = 'Please enter a valid Card Number, Expiry Date (MM/YY), and CVV.');
-                        return;
-                      }
-                      Navigator.pop(ctx, {
-                        'card_last4': rawNum.substring(rawNum.length - 4),
-                        'card_holder': holderCtrl.text.trim(),
-                        'tx_ref': 'CARD-RIDE-${DateTime.now().millisecondsSinceEpoch}',
-                      });
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFDC00),
-                      foregroundColor: Colors.black,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    icon: const Icon(Icons.lock_rounded, size: 18, color: Colors.black),
-                    label: Text(
-                      'Pay $currencySymbol${amount.toStringAsFixed(0)} & Dispatch Ride',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
-                    ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: (isInitiating || isVerifying) ? null : () => Navigator.pop(ctx, null),
+                child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+              ),
+              if (activeTxRef == null)
+                ElevatedButton(
+                  onPressed: isInitiating ? null : initiatePrompt,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFDC00),
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text(
+                    isInitiating ? 'Sending Prompt...' : 'Send Payment Prompt',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                )
+              else
+                ElevatedButton(
+                  onPressed: isVerifying ? null : verifyPayment,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text(
+                    isVerifying ? 'Verifying...' : 'Verify & Request Ride',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
+            ],
+          );
+        },
       ),
     );
     return res;
@@ -1933,14 +1865,15 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
     bool cardAuthorized = false;
     String? txRef;
 
-    // Issue 2: Require MoMo payment BEFORE issuing a ride request
+    // Require real MoMo payment prompt & backend verification BEFORE issuing a ride request
     if (_paymentMethod == 'momo') {
       final momoRes = await _showPreRideMomoPaymentDialog(
         amount: fareAmount,
         currencySymbol: countryProv.currencySymbol,
+        currencyCode: countryProv.currencyCode.isNotEmpty ? countryProv.currencyCode : 'GHS',
       );
-      if (momoRes == null) {
-        return; // Do NOT issue ride request if MoMo payment was not completed
+      if (momoRes == null || (momoRes['tx_ref'] ?? '').isEmpty) {
+        return; // Do NOT issue ride request if MoMo payment was not verified
       }
       _momoPhone = momoRes['phone'];
       _momoNetwork = momoRes['network'] ?? _momoNetwork;
@@ -1948,23 +1881,27 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
       momoAuthorized = true;
     }
 
-    // Issue 3: Require Card Details before issuing a ride request when Card is selected
+    // Require dedicated "Card Details" page & real backend card authorization BEFORE issuing a ride request
     if (_paymentMethod == 'authorizenet' || _paymentMethod == 'stripe' || _paymentMethod == 'card') {
-      if (_cardLast4 == null || _cardLast4!.isEmpty) {
-        final cardRes = await _showPreRideCardDetailsSheet(
-          amount: fareAmount,
-          currencySymbol: countryProv.currencySymbol,
-          gatewayLabel: _paymentMethod == 'authorizenet' ? 'Authorize.Net' : 'Stripe',
-        );
-        if (cardRes == null) {
-          return; // Do NOT issue ride request if card details were not submitted
-        }
-        _cardLast4 = cardRes['card_last4'];
-        _cardHolderName = cardRes['card_holder'];
-        txRef = cardRes['tx_ref'];
-      } else {
-        txRef = 'CARD-RIDE-${DateTime.now().millisecondsSinceEpoch}';
+      final cardRes = await Navigator.push<Map<String, String>>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CardDetailsScreen(
+            amount: fareAmount,
+            currencySymbol: countryProv.currencySymbol,
+            currencyCode: countryProv.currencyCode.isNotEmpty ? countryProv.currencyCode : 'GHS',
+            countryCode: countryProv.selectedCountryCode,
+            gatewayLabel: _paymentMethod == 'authorizenet' ? 'Authorize.Net (A Visa Solution)' : 'Card Payment',
+            initialCardHolder: _cardHolderName,
+          ),
+        ),
+      );
+      if (cardRes == null || (cardRes['tx_ref'] ?? '').isEmpty) {
+        return; // Do NOT issue ride request if Card Details payment was not completed & verified
       }
+      _cardLast4 = cardRes['card_last4'];
+      _cardHolderName = cardRes['card_holder'];
+      txRef = cardRes['tx_ref'];
       cardAuthorized = true;
     }
 
@@ -1997,7 +1934,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
     setState(() => _isFinalSubmittingRide = false);
 
     if (success && rideProv.activeRide != null) {
-      setState(() => _rideBookingStep = RideBookingStep.findTrip);
+      setState(() {
+        _rideBookingStep = RideBookingStep.findTrip;
+        _cardLast4 = null; // Reset so future card rides always display Card Details page
+      });
       Navigator.push(
         context,
         MaterialPageRoute(

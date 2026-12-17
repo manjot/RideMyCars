@@ -7,7 +7,7 @@
             $anetActive = isset($activeGateways['authorizenet']);
             $momoActive = isset($activeGateways['momo']);
             $cashActive = isset($activeGateways['cash']);
-            $defaultGateway = array_key_first($activeGateways) ?? 'authorizenet';
+            $defaultGateway = $cashActive ? 'cash' : (array_key_first($activeGateways) ?? 'authorizenet');
             $gmapsKey = trim((string) config('services.google_maps.api_key'));
             if (empty($gmapsKey)) {
                 $gmapsKey = trim((string) env('GOOGLE_MAPS_API_KEY'));

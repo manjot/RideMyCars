@@ -47,7 +47,7 @@ class DriverCashCommission extends Model
                 $table->decimal('gross_fare', 12, 2)->default(0.00);
                 $table->decimal('commission_rate', 5, 2)->default(10.00);
                 $table->decimal('commission_amount', 12, 2)->default(0.00);
-                $table->string('currency', 10)->default('₹');
+                $table->string('currency', 10)->default('GHS');
                 $table->timestamp('deducted_from_wallet_at')->nullable();
                 $table->string('status')->default('deducted');
                 $table->text('notes')->nullable();

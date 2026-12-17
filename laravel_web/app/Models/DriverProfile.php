@@ -45,6 +45,12 @@ class DriverProfile extends Model
         'vehicle_fitness_status',
         'vehicle_fitness_expiry',
         'vehicle_fitness_rejection_reason',
+        'vehicle_category',
+        'approved_vehicle_category',
+        'vehicle_interior_photo',
+        'vehicle_exterior_photo',
+        'vehicle_photos_status',
+        'vehicle_photos_rejection_reason',
         'is_live',
         'is_chauffeur',
         'cash_commission_wallet',
@@ -95,6 +101,10 @@ class DriverProfile extends Model
         'professional_badge_label',
         'insurance_certificate_url',
         'fitness_certificate_url',
+        'vehicle_interior_photo_url',
+        'vehicle_exterior_photo_url',
+        'effective_vehicle_category',
+        'vehicle_category_label',
         'is_certificates_approved',
         'license_front_url',
         'license_back_url',
@@ -670,6 +680,137 @@ class DriverProfile extends Model
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('enforceAllOverdueCommissionDeadlines warning: ' . $e->getMessage());
+        }
+    }
+
+    public const VEHICLE_CATEGORIES = [
+        'economy' => 'Economy',
+        'standard' => 'Standard / Comfort',
+        'luxury' => 'Luxury SUV',
+    ];
+
+    /**
+     * Normalize any ride or vehicle category string into a canonical key
+     * ('economy', 'standard', 'luxury', 'van_xl', 'vip_chauffeur', 'group_bus').
+     */
+    public static function normalizeVehicleCategory(?string $value): ?string
+    {
+        if ($value === null || trim($value) === '') {
+            return null;
+        }
+        $clean = strtolower(trim($value));
+        $clean = preg_replace('/[^a-z0-9]+/', '_', $clean);
+        $clean = trim($clean, '_');
+
+        if (str_contains($clean, 'economy') || $clean === 'compact') {
+            return 'economy';
+        }
+        if (str_contains($clean, 'standard') || str_contains($clean, 'comfort') || $clean === 'sedan') {
+            return 'standard';
+        }
+        if (str_contains($clean, 'luxury') || str_contains($clean, 'suv') || str_contains($clean, 'executive')) {
+            return 'luxury';
+        }
+        if (str_contains($clean, 'van') || str_contains($clean, 'xl')) {
+            return 'van_xl';
+        }
+        if (str_contains($clean, 'vip') || str_contains($clean, 'chauffeur')) {
+            return 'vip_chauffeur';
+        }
+        if (str_contains($clean, 'bus') || str_contains($clean, 'group')) {
+            return 'group_bus';
+        }
+
+        return $clean ?: null;
+    }
+
+    public static function getCategoryDisplayLabel(?string $category): ?string
+    {
+        $key = self::normalizeVehicleCategory($category);
+        if (!$key) {
+            return null;
+        }
+        return match ($key) {
+            'economy' => 'Economy',
+            'standard' => 'Standard / Comfort',
+            'luxury' => 'Luxury SUV',
+            'van_xl' => 'Van XL',
+            'vip_chauffeur' => 'VIP Chauffeurs',
+            'group_bus' => 'Group Bus (7–14)',
+            default => ucwords(str_replace('_', ' ', $key)),
+        };
+    }
+
+    public function getVehicleInteriorPhotoUrlAttribute(): ?string
+    {
+        if (empty($this->vehicle_interior_photo)) {
+            return null;
+        }
+        if (str_starts_with($this->vehicle_interior_photo, 'http://') || str_starts_with($this->vehicle_interior_photo, 'https://')) {
+            return $this->vehicle_interior_photo;
+        }
+        return asset('storage/' . ltrim($this->vehicle_interior_photo, '/'));
+    }
+
+    public function getVehicleExteriorPhotoUrlAttribute(): ?string
+    {
+        if (empty($this->vehicle_exterior_photo)) {
+            return null;
+        }
+        if (str_starts_with($this->vehicle_exterior_photo, 'http://') || str_starts_with($this->vehicle_exterior_photo, 'https://')) {
+            return $this->vehicle_exterior_photo;
+        }
+        return asset('storage/' . ltrim($this->vehicle_exterior_photo, '/'));
+    }
+
+    /**
+     * Effective normalized vehicle category for dispatch filtering:
+     * prefers admin-approved category; falls back to driver's assigned Vehicle model category if set.
+     */
+    public function getEffectiveVehicleCategoryAttribute(): ?string
+    {
+        if (!empty($this->approved_vehicle_category)) {
+            return self::normalizeVehicleCategory($this->approved_vehicle_category);
+        }
+        if (!empty($this->vehicle_category) && ($this->vehicle_photos_status === 'approved' || $this->verification_status === 'verified')) {
+            return self::normalizeVehicleCategory($this->vehicle_category);
+        }
+        return null;
+    }
+
+    public function getVehicleCategoryLabelAttribute(): ?string
+    {
+        $effective = $this->approved_vehicle_category ?: $this->vehicle_category;
+        return self::getCategoryDisplayLabel($effective);
+    }
+
+    public static function ensureVehicleVerificationColumnsExist(): void
+    {
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('driver_profiles')) {
+                \Illuminate\Support\Facades\Schema::table('driver_profiles', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'vehicle_category')) {
+                        $table->string('vehicle_category', 50)->nullable();
+                    }
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'approved_vehicle_category')) {
+                        $table->string('approved_vehicle_category', 50)->nullable();
+                    }
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'vehicle_interior_photo')) {
+                        $table->string('vehicle_interior_photo', 500)->nullable();
+                    }
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'vehicle_exterior_photo')) {
+                        $table->string('vehicle_exterior_photo', 500)->nullable();
+                    }
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'vehicle_photos_status')) {
+                        $table->string('vehicle_photos_status', 30)->default('pending');
+                    }
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('driver_profiles', 'vehicle_photos_rejection_reason')) {
+                        $table->text('vehicle_photos_rejection_reason')->nullable();
+                    }
+                });
+            }
+        } catch (\Throwable $e) {
+            // Safe fallback
         }
     }
 }

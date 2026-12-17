@@ -526,7 +526,7 @@ class RideController extends Controller
         }
         $distanceKm = floatval($request->input('distance_km', 0));
         $durationMin = intval($request->input('duration_minutes', 0));
-        $vehicleType = $request->input('vehicle_type', 'Economy');
+        $vehicleType = $request->input('vehicle_category') ?: $request->input('vehicle_type', 'Economy');
         $stopsInput = $request->input('stops', []);
         $stopsCount = is_array($stopsInput) ? count($stopsInput) : 0;
 
@@ -609,7 +609,7 @@ class RideController extends Controller
             'country' => $country,
             'driver_country' => $country,
             'vehicle_type' => $vehicleType,
-            'payment_method' => $request->input('payment_method', 'stripe'),
+            'payment_method' => $request->input('payment_method', 'cash'),
             'passenger_name' => $user->name,
             'passenger_phone' => $user->phone ?? 'N/A',
             'notes' => $request->notes,
@@ -707,24 +707,31 @@ class RideController extends Controller
         } elseif (in_array($rawMethod, ['momo', 'mobile_money', 'momo_pay', 'mtn_momo'], true)) {
             $momoPhone = $request->input('momo_phone', $user->phone ?? '0240000000');
             $momoNet = $request->input('momo_network', 'MTN');
-            $isPreAuthorized = $request->boolean('momo_authorized', false) || !empty($request->input('transaction_ref'));
-            $momoRes = [];
-            try {
-                $momoRes = \App\Services\MomoPaymentService::requestToPay($ride, $momoPhone, $momoNet);
-            } catch (\Throwable $me) {
-                \Illuminate\Support\Facades\Log::warning("Ride MoMo requestToPay warning: " . $me->getMessage());
+            $submittedRef = trim((string) $request->input('transaction_ref', ''));
+
+            // STRICT PAYMENT GATE: Only mark paid & dispatch if a REAL verified PaymentTransaction exists in DB
+            $verifiedTxn = null;
+            if ($submittedRef !== '') {
+                $verifiedTxn = \App\Models\PaymentTransaction::where('transaction_ref', $submittedRef)
+                    ->where('user_id', $user->id)
+                    ->whereNull('ride_id')
+                    ->whereIn('status', ['paid', 'succeeded', 'completed', 'authorized', 'authorized_hold'])
+                    ->first();
             }
 
-            if ($isPreAuthorized) {
+            if ($verifiedTxn) {
+                $verifiedTxn->update(['ride_id' => $ride->id]);
                 $ride->update([
                     'payment_method' => 'momo',
                     'payment_status' => 'paid',
+                    'hold_authorization_code' => $verifiedTxn->transaction_ref,
+                    'payment_held_at' => now(),
                 ]);
                 $paymentData = [
                     'requires_payment_hold' => false,
                     'payment_method' => 'momo',
                     'is_payment_confirmed' => true,
-                    'transaction_ref' => $request->input('transaction_ref') ?: ($momoRes['transaction_ref'] ?? ('MOMO-' . strtoupper(Str::random(8)))),
+                    'transaction_ref' => $verifiedTxn->transaction_ref,
                     'message' => 'Mobile Money payment confirmed. Dispatched to nearby drivers.',
                 ];
                 try {
@@ -734,46 +741,95 @@ class RideController extends Controller
                     \Illuminate\Support\Facades\Log::warning("Ride momo assignNextDriver error: " . $e->getMessage());
                 }
             } else {
+                // Initiate real payment prompt (ExpressPay Ghana / MoMo) and DO NOT dispatch drivers until payment completes
+                $momoRes = [];
+                try {
+                    $momoRes = \App\Services\MomoPaymentService::requestToPay($ride, $momoPhone, $momoNet);
+                } catch (\Throwable $me) {
+                    \Illuminate\Support\Facades\Log::warning("Ride MoMo requestToPay warning: " . $me->getMessage());
+                }
+
+                $ride->update([
+                    'payment_method' => 'momo',
+                    'payment_status' => 'pending',
+                ]);
+
                 $paymentData = [
                     'requires_payment_hold' => true,
+                    'is_payment_confirmed' => false,
                     'payment_method' => 'momo',
-                    'transaction_ref' => $momoRes['transaction_ref'] ?? ('MOMO-' . strtoupper(Str::random(8))),
-                    'message' => $momoRes['message'] ?? 'Please confirm USSD prompt on your phone.',
+                    'transaction_ref' => $momoRes['transaction_ref'] ?? null,
+                    'token' => $momoRes['token'] ?? null,
+                    'checkout_url' => $momoRes['checkout_url'] ?? null,
+                    'message' => $momoRes['message'] ?? 'Complete Mobile Money payment prompt before your ride request is dispatched.',
                 ];
             }
         } else {
-            // Card / Stripe / Authorize.Net / Apple Pay pre-authorization hold
-            $intentData = [];
-            try {
-                $intentData = \App\Services\StripeService::createPaymentIntent('ride', $ride->id, $user->id);
-            } catch (\Throwable $se) {
-                \Illuminate\Support\Facades\Log::warning("Ride card createPaymentIntent warning: " . $se->getMessage());
+            // STRICT CARD PAYMENT GATE (Authorize.Net / Stripe / Apple Pay):
+            // NEVER dispatch drivers without a verified pre-authorized or paid PaymentTransaction in DB!
+            $normalizedCardMethod = str_contains($rawMethod, 'apple') ? 'apple_pay' : (str_contains($rawMethod, 'authorize') ? 'authorizenet' : 'stripe');
+            $submittedRef = trim((string) ($request->input('transaction_ref') ?: $request->input('payment_intent_id') ?: ''));
+
+            $verifiedTxn = null;
+            if ($submittedRef !== '') {
+                $verifiedTxn = \App\Models\PaymentTransaction::where(function ($q) use ($submittedRef) {
+                    $q->where('transaction_ref', $submittedRef);
+                })
+                    ->where('user_id', $user->id)
+                    ->whereNull('ride_id')
+                    ->whereIn('status', ['authorized_hold', 'authorized', 'paid', 'succeeded', 'completed'])
+                    ->first();
             }
 
-            $cardLast4 = $request->input('card_last4');
-            $isCardAuthorized = $request->boolean('card_authorized', false) || !empty($cardLast4) || !empty($request->input('transaction_ref'));
-            $normalizedCardMethod = str_contains($rawMethod, 'apple') ? 'apple_pay' : (str_contains($rawMethod, 'authorize') ? 'authorizenet' : 'stripe');
+            if ($verifiedTxn) {
+                $verifiedTxn->update(['ride_id' => $ride->id]);
+                $finalPayStatus = in_array($verifiedTxn->status, ['paid', 'succeeded', 'completed'], true) ? 'paid' : 'authorized_hold';
+                $ride->update([
+                    'payment_method' => $normalizedCardMethod,
+                    'payment_status' => $finalPayStatus,
+                    'hold_authorization_code' => $verifiedTxn->transaction_ref,
+                    'payment_held_at' => now(),
+                ]);
 
-            $ride->update([
-                'payment_method' => $normalizedCardMethod,
-                'payment_status' => $isCardAuthorized ? 'paid' : 'authorized',
-            ]);
+                $paymentData = [
+                    'requires_payment_hold' => false,
+                    'payment_method' => $normalizedCardMethod,
+                    'is_payment_confirmed' => true,
+                    'transaction_ref' => $verifiedTxn->transaction_ref,
+                    'message' => 'Card payment authorized. Dispatched to nearby drivers.',
+                ];
 
-            $paymentData = [
-                'requires_payment_hold' => false,
-                'payment_method' => $normalizedCardMethod,
-                'is_payment_confirmed' => true,
-                'stripe_client_secret' => $intentData['client_secret'] ?? null,
-                'stripe_publishable_key' => $intentData['publishable_key'] ?? null,
-                'payment_intent_id' => $intentData['payment_intent_id'] ?? ('CARD-' . strtoupper(Str::random(10))),
-                'message' => 'Card payment authorized. Dispatched to nearby drivers.',
-            ];
+                try {
+                    \App\Services\NotificationService::notifyRideRequested($ride);
+                    \App\Services\RideAssignmentService::assignNextDriver($ride);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning("Ride card assignNextDriver error: " . $e->getMessage());
+                }
+            } else {
+                // Card payment not yet authorized -> DO NOT dispatch drivers!
+                $intentData = [];
+                if ($normalizedCardMethod === 'stripe') {
+                    try {
+                        $intentData = \App\Services\StripeService::createPaymentIntent('ride', $ride->id, $user->id);
+                    } catch (\Throwable $se) {
+                        \Illuminate\Support\Facades\Log::warning("Ride card createPaymentIntent warning: " . $se->getMessage());
+                    }
+                }
 
-            try {
-                \App\Services\NotificationService::notifyRideRequested($ride);
-                \App\Services\RideAssignmentService::assignNextDriver($ride);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning("Ride card assignNextDriver error: " . $e->getMessage());
+                $ride->update([
+                    'payment_method' => $normalizedCardMethod,
+                    'payment_status' => 'pending',
+                ]);
+
+                $paymentData = [
+                    'requires_payment_hold' => true,
+                    'is_payment_confirmed' => false,
+                    'payment_method' => $normalizedCardMethod,
+                    'stripe_client_secret' => $intentData['client_secret'] ?? null,
+                    'stripe_publishable_key' => $intentData['publishable_key'] ?? null,
+                    'payment_intent_id' => $intentData['payment_intent_id'] ?? null,
+                    'message' => 'Please enter your card details and complete payment authorization before your ride request is dispatched.',
+                ];
             }
         }
 
@@ -875,38 +931,50 @@ class RideController extends Controller
                 ->latest('updated_at')
                 ->first();
 
+            // CRITICAL FIX: Never boomerang a rider-initiated cancellation back as an unexpected popup on subsequent rides!
+            // Only notify the rider about cancellations initiated by the driver or system (waiting-time expiration).
             if ($recentCancelled) {
-                $cancelledByDriver = ($recentCancelled->cancelled_by === 'driver') || str_contains(strtolower($recentCancelled->cancellation_reason ?? ''), 'assigned driver');
-                $isExpired = str_contains(strtolower($recentCancelled->cancellation_reason ?? ''), 'waiting') || str_contains(strtolower($recentCancelled->cancellation_reason ?? ''), 'expire') || $recentCancelled->isExpired();
+                $cancelledBy = strtolower((string) ($recentCancelled->cancelled_by ?? ''));
+                $reasonLower = strtolower((string) ($recentCancelled->cancellation_reason ?? ''));
+                $isCustomerSelfCancel = ($cancelledBy === 'rider')
+                    || str_contains($reasonLower, 'cancelled by customer')
+                    || str_contains($reasonLower, 'cancelled by user')
+                    || str_contains($reasonLower, 'cancelled by rider');
 
-                if ($cancelledByDriver) {
-                    $title = 'Ride Canceled';
-                    $message = $recentCancelled->cancellation_reason ?: 'Your ride was cancelled by the driver.';
-                } elseif ($isExpired) {
-                    $title = 'No Driver Available';
-                    $message = $recentCancelled->cancellation_reason ?: 'No driver was available within the waiting period.';
-                } else {
-                    $title = 'Ride Canceled';
-                    $message = $recentCancelled->cancellation_reason ?: 'Your ride has been cancelled.';
+                if (!$isCustomerSelfCancel) {
+                    $cancelledByDriver = ($cancelledBy === 'driver') || str_contains($reasonLower, 'assigned driver') || str_contains($reasonLower, 'by the driver');
+                    $isExpired = str_contains($reasonLower, 'waiting') || str_contains($reasonLower, 'expire') || $recentCancelled->isExpired();
+
+                    if ($cancelledByDriver) {
+                        $title = 'Ride Canceled';
+                        $message = $recentCancelled->cancellation_reason ?: 'Your ride was cancelled by the driver.';
+                    } elseif ($isExpired) {
+                        $title = 'No Driver Available';
+                        $message = $recentCancelled->cancellation_reason ?: 'No driver was available within the waiting period.';
+                    } else {
+                        $title = 'Ride Canceled';
+                        $message = $recentCancelled->cancellation_reason ?: 'Your ride has been cancelled.';
+                    }
+
+                    return response()->json([
+                        'success' => true,
+                        'ride' => [
+                            'id' => $recentCancelled->id,
+                            'status' => 'cancelled',
+                            'cancelled_by' => $cancelledBy ?: ($cancelledByDriver ? 'driver' : 'system'),
+                            'cancellation_reason' => $message,
+                            'pickup_location' => $recentCancelled->pickup_location,
+                            'dropoff_location' => $recentCancelled->dropoff_location,
+                            'fare' => floatval($recentCancelled->fare ?: $recentCancelled->total_amount),
+                            'updated_at' => $recentCancelled->updated_at->toIso8601String(),
+                        ],
+                        'notification' => [
+                            'type' => 'ride_cancelled',
+                            'title' => $title,
+                            'message' => $message,
+                        ],
+                    ]);
                 }
-
-                return response()->json([
-                    'success' => true,
-                    'ride' => [
-                        'id' => $recentCancelled->id,
-                        'status' => 'cancelled',
-                        'cancellation_reason' => $message,
-                        'pickup_location' => $recentCancelled->pickup_location,
-                        'dropoff_location' => $recentCancelled->dropoff_location,
-                        'fare' => floatval($recentCancelled->fare ?: $recentCancelled->total_amount),
-                        'updated_at' => $recentCancelled->updated_at->toIso8601String(),
-                    ],
-                    'notification' => [
-                        'type' => 'ride_cancelled',
-                        'title' => $title,
-                        'message' => $message,
-                    ],
-                ]);
             }
 
             return response()->json([
@@ -1214,13 +1282,6 @@ class RideController extends Controller
 
         $user = \App\Http\Controllers\Api\DriverApiController::resolveUser($request);
         $userIds = $user ? [$user->id] : [];
-        if ($user) {
-            $matchingIds = \App\Models\User::where('name', $user->name)
-                ->orWhere('email', 'like', explode('@', $user->email)[0] . '%')
-                ->pluck('id')
-                ->toArray();
-            $userIds = array_unique(array_merge($userIds, $matchingIds));
-        }
 
         // Clean up ID prefix if any (e.g. #RIDE-8, #DEL-8, #8)
         $rawId = trim((string)$id);
@@ -1395,30 +1456,120 @@ class RideController extends Controller
                 }
             }
             if ($newStatus === 'cancelled') {
+                // Ownership & safety guard: prevent unauthenticated or unrelated callers from randomly cancelling someone else's ride!
+                $isGuestOwner = !$user && session('active_guest_ride_id') && (int) session('active_guest_ride_id') === (int) $ride->id;
+                $isAdmin = $user && strtolower((string) ($user->role ?? '')) === 'admin';
+                $isRiderOwner = $user && (int) $user->id === (int) $ride->rider_id;
+                $isAssignedDriver = $user && $ride->driver_id && (int) $user->id === (int) $ride->driver_id;
+
+                if (!$isGuestOwner && !$isAdmin && !$isRiderOwner && !$isAssignedDriver) {
+                    // If a non-assigned driver accidentally calls cancel on a still-pending ride, only decline their own offer!
+                    if ($user && $ride->status === 'pending' && in_array($user->role, ['driver', 'chauffeur'], true)) {
+                        \App\Models\RideAssignment::where('ride_id', $ride->id)
+                            ->where('driver_id', $user->id)
+                            ->update(['status' => 'rejected', 'expires_at' => now()]);
+                        return response()->json([
+                            'success' => true,
+                            'message' => 'Pending ride offer declined without cancelling the customer ride.',
+                        ]);
+                    }
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Unauthorized to cancel this ride.',
+                    ], 403);
+                }
+
+                if ($ride->status === 'completed') {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Completed rides cannot be cancelled.',
+                    ], 422);
+                }
+
                 $updates['status'] = 'cancelled';
-                $updates['cancelled_at'] = now();
-                $isUserDriver = $user && ($user->id === $ride->driver_id || $user->role === 'driver');
-                $updates['cancelled_by'] = $request->input('cancelled_by') ?: ($isUserDriver ? 'driver' : 'rider');
+                if (\Illuminate\Support\Facades\Schema::hasColumn('rides', 'cancelled_at')) {
+                    $updates['cancelled_at'] = now();
+                }
+                $isUserDriver = $isAssignedDriver && !$isRiderOwner;
+                $cancelledBy = $request->input('cancelled_by') ?: ($isUserDriver ? 'driver' : ($isAdmin ? 'admin' : 'rider'));
+                if (\Illuminate\Support\Facades\Schema::hasColumn('rides', 'cancelled_by')) {
+                    $updates['cancelled_by'] = $cancelledBy;
+                }
                 $cancelReason = $request->input('reason') ?: $request->input('cancellation_reason') ?: ($isUserDriver ? 'Your ride was cancelled by the driver.' : 'Ride request was cancelled by customer.');
                 $updates['cancellation_reason'] = $cancelReason;
                 $updates['payment_status'] = 'released';
+
                 try {
                     \App\Services\StripeService::releaseRideHold($ride);
                 } catch (\Throwable $e) {}
 
-                \App\Models\RideAssignment::where('ride_id', $ride->id)->update(['status' => 'cancelled']);
+                // Capture all drivers who had an active/pending assignment BEFORE cancelling assignments
+                $affectedDriverIds = \App\Models\RideAssignment::where('ride_id', $ride->id)
+                    ->whereIn('status', ['pending', 'accepted', 'offered'])
+                    ->pluck('driver_id')
+                    ->toArray();
+                if ($ride->driver_id) {
+                    $affectedDriverIds[] = $ride->driver_id;
+                }
+                $affectedDriverIds = array_values(array_unique(array_filter($affectedDriverIds)));
 
-                if ($user && $user->driverProfile) {
-                    $user->driverProfile->update(['is_available' => true]);
+                \App\Models\RideAssignment::where('ride_id', $ride->id)
+                    ->whereNotIn('status', ['completed'])
+                    ->update(['status' => 'cancelled']);
+
+                // Restore assigned driver's availability (ONLY if they have no other active trips!)
+                if ($ride->driver_id) {
+                    $assignedDriver = \App\Models\User::with('driverProfile')->find($ride->driver_id);
+                    if ($assignedDriver && $assignedDriver->driverProfile) {
+                        $otherActiveCount = Ride::where('driver_id', $ride->driver_id)
+                            ->where('id', '!=', $ride->id)
+                            ->whereIn('status', ['accepted', 'en_route', 'arrived', 'in_progress'])
+                            ->count();
+                        if ($otherActiveCount === 0) {
+                            $assignedDriver->driverProfile->update(['is_available' => true]);
+                        }
+                    }
                 }
 
-                // Process customer wallet refund if prepaid via Stripe or MoMo
+                // Process customer wallet refund if prepaid via Stripe, Authorize.Net, or MoMo
                 \App\Services\BookingRefundService::refundCustomerForCancelledBooking($ride, $ride->ride_type ?: 'ride', $cancelReason);
 
-                if ($ride->rider_id) {
+                // Notify Rider if cancelled by Driver/Admin/System
+                if ($ride->rider_id && $cancelledBy !== 'rider') {
                     try {
-                        \App\Services\NotificationService::send($ride->rider_id, 'ride_cancelled', 'Ride Canceled', $cancelReason, $ride->id);
+                        \App\Services\NotificationService::send(
+                            $ride->rider_id,
+                            'ride_cancelled',
+                            'Ride Canceled',
+                            $cancelReason,
+                            $ride->id,
+                            '/ride',
+                            ['target_role' => 'rider', 'cancelled_by' => $cancelledBy]
+                        );
                     } catch (\Throwable $e) {}
+                }
+
+                // CRITICAL SYNC: Notify assigned Driver AND pending-offer Drivers immediately when Rider cancels!
+                if ($cancelledBy !== 'driver' && !empty($affectedDriverIds)) {
+                    foreach ($affectedDriverIds as $dId) {
+                        try {
+                            \App\Services\NotificationService::send(
+                                (int) $dId,
+                                'ride_cancelled',
+                                'Ride Cancelled by Rider',
+                                "Ride #{$ride->id} ({$ride->pickup_location} → {$ride->dropoff_location}) was cancelled by the rider.",
+                                $ride->id,
+                                '/driver/dashboard',
+                                [
+                                    'target_role' => 'driver',
+                                    'ride_id' => $ride->id,
+                                    'cancelled_by' => $cancelledBy,
+                                    'reason' => $cancelReason,
+                                ]
+                            );
+                        } catch (\Throwable $e) {}
+                    }
                 }
             }
 
@@ -1885,24 +2036,61 @@ class RideController extends Controller
             ], 400);
         }
 
-        $reason = $request->input('reason', 'Cancelled by user');
+        $user = \App\Http\Controllers\Api\DriverApiController::resolveUser($request) ?? $request->user();
+        $isGuestOwner = !$user && session('active_guest_ride_id') && (int) session('active_guest_ride_id') === (int) $ride->id;
+        $isAdmin = $user && strtolower((string) ($user->role ?? '')) === 'admin';
+        $isRiderOwner = $user && (int) $user->id === (int) $ride->rider_id;
+        $isAssignedDriver = $user && $ride->driver_id && (int) $user->id === (int) $ride->driver_id;
 
-        $ride->update([
+        if (!$isGuestOwner && !$isAdmin && !$isRiderOwner && !$isAssignedDriver) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized to cancel this ride.',
+            ], 403);
+        }
+
+        $isUserDriver = $isAssignedDriver && !$isRiderOwner;
+        $cancelledBy = $request->input('cancelled_by') ?: ($isUserDriver ? 'driver' : ($isAdmin ? 'admin' : 'rider'));
+        $reason = $request->input('reason') ?: ($isUserDriver ? 'Your ride was cancelled by the driver.' : 'Ride request was cancelled by customer.');
+
+        $cancelUpdate = [
             'status' => 'cancelled',
             'cancellation_reason' => $reason,
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('rides', 'cancelled_by')) {
+            $cancelUpdate['cancelled_by'] = $cancelledBy;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('rides', 'cancelled_at')) {
+            $cancelUpdate['cancelled_at'] = now();
+        }
+        $ride->update($cancelUpdate);
 
         session()->forget('active_guest_ride_id');
+
+        $affectedDriverIds = \App\Models\RideAssignment::where('ride_id', $ride->id)
+            ->whereIn('status', ['pending', 'accepted', 'offered'])
+            ->pluck('driver_id')
+            ->toArray();
+        if ($ride->driver_id) {
+            $affectedDriverIds[] = $ride->driver_id;
+        }
+        $affectedDriverIds = array_values(array_unique(array_filter($affectedDriverIds)));
 
         \App\Models\RideAssignment::where('ride_id', $ride->id)
             ->whereNotIn('status', ['completed'])
             ->update(['status' => 'cancelled']);
 
-        // If a driver was assigned to this ride, reset their status back to available
+        // If a driver was assigned to this ride, reset their availability only if they have no other active trip
         if ($ride->driver_id) {
-            $driverUser = \App\Models\User::find($ride->driver_id);
+            $driverUser = \App\Models\User::with('driverProfile')->find($ride->driver_id);
             if ($driverUser && $driverUser->driverProfile) {
-                $driverUser->driverProfile->update(['is_available' => true]);
+                $otherActiveCount = Ride::where('driver_id', $ride->driver_id)
+                    ->where('id', '!=', $ride->id)
+                    ->whereIn('status', ['accepted', 'en_route', 'arrived', 'in_progress'])
+                    ->count();
+                if ($otherActiveCount === 0) {
+                    $driverUser->driverProfile->update(['is_available' => true]);
+                }
             }
         }
 
@@ -1914,7 +2102,7 @@ class RideController extends Controller
             \Illuminate\Support\Facades\Log::warning("Ride cancel hold release notice for #{$ride->id}: " . $e->getMessage());
         }
 
-        // Process customer wallet refund if prepaid via Stripe or MoMo
+        // Process customer wallet refund if prepaid via Stripe, Authorize.Net, or MoMo
         try {
             \App\Services\BookingRefundService::refundCustomerForCancelledBooking($ride, $ride->ride_type ?: 'ride', $reason);
         } catch (\Throwable $re) {
@@ -1922,25 +2110,34 @@ class RideController extends Controller
         }
 
         try {
-            if ($ride->rider_id && class_exists(\App\Services\NotificationService::class)) {
+            if ($ride->rider_id && $cancelledBy !== 'rider' && class_exists(\App\Services\NotificationService::class)) {
                 \App\Services\NotificationService::send(
                     $ride->rider_id,
-                    'cancelled',
+                    'ride_cancelled',
                     'Ride Cancelled',
-                    "Ride #{$ride->id} to {$ride->dropoff_location} has been cancelled.",
+                    $reason,
                     $ride->id,
-                    '/'
+                    '/ride',
+                    ['target_role' => 'rider', 'cancelled_by' => $cancelledBy]
                 );
             }
-            if ($ride->driver_id && class_exists(\App\Services\NotificationService::class)) {
-                \App\Services\NotificationService::send(
-                    $ride->driver_id,
-                    'cancelled',
-                    'Ride Cancelled',
-                    "Ride #{$ride->id} was cancelled.",
-                    $ride->id,
-                    '/driver/dashboard'
-                );
+            if ($cancelledBy !== 'driver' && !empty($affectedDriverIds) && class_exists(\App\Services\NotificationService::class)) {
+                foreach ($affectedDriverIds as $dId) {
+                    \App\Services\NotificationService::send(
+                        (int) $dId,
+                        'ride_cancelled',
+                        'Ride Cancelled by Rider',
+                        "Ride #{$ride->id} ({$ride->pickup_location} → {$ride->dropoff_location}) was cancelled by the rider.",
+                        $ride->id,
+                        '/driver/dashboard',
+                        [
+                            'target_role' => 'driver',
+                            'ride_id' => $ride->id,
+                            'cancelled_by' => $cancelledBy,
+                            'reason' => $reason,
+                        ]
+                    );
+                }
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning("Ride cancel notification notice for #{$ride->id}: " . $e->getMessage());
@@ -1951,6 +2148,205 @@ class RideController extends Controller
             'message' => 'Ride cancelled successfully.',
             'status' => 'cancelled',
             'ride_id' => $ride->id,
+        ], 200);
+    }
+
+    /**
+     * Initiate a real Mobile Money (ExpressPay Ghana / MTN MoMo) payment prompt BEFORE issuing a ride request.
+     * Ensures no ride request is created or dispatched until MoMo payment succeeds.
+     */
+    public function initiateMomoPreAuth(Request $request): JsonResponse
+    {
+        $request->validate([
+            'amount' => 'required|numeric|min:1',
+            'momo_phone' => 'required|string|min:9|max:20',
+            'momo_network' => 'nullable|string|max:30',
+            'currency' => 'nullable|string|max:10',
+        ]);
+
+        $user = $request->user() ?? \App\Http\Controllers\Api\DriverApiController::resolveUser($request);
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $amount = round((float) $request->input('amount'), 2);
+        $currency = \App\Services\CurrencyExchangeService::normalizeCurrencyCode($request->input('currency', 'GHS'));
+        if ($currency !== 'GHS') {
+            $amount = max(1.0, \App\Services\CurrencyExchangeService::convertExact($amount, $currency, 'GHS', 2));
+            $currency = 'GHS';
+        }
+
+        $phone = \App\Services\MomoPaymentService::normalizePhoneNumber((string) $request->input('momo_phone'));
+        $network = strtoupper(trim((string) $request->input('momo_network', 'MTN')));
+        $txnRef = 'MOMO-PRE-' . strtoupper(Str::random(10));
+
+        // 1. ExpressPay Ghana live/sandbox checkout prompt
+        if (\App\Services\SettingService::isExpressPayEnabled()) {
+            $epRes = \App\Services\ExpressPayService::createPayment([
+                'service_type' => 'ride',
+                'service_id' => 0,
+                'amount' => $amount,
+                'currency' => 'GHS',
+                'customer_name' => $user->name ?: 'RideMyCars Rider',
+                'customer_email' => $user->email ?: 'customer@ridemycars.com',
+                'customer_phone' => $phone,
+                'user_id' => $user->id,
+                'order_desc' => "RideMyCars Ride Fare Pre-Payment ({$txnRef})",
+            ]);
+
+            if (!empty($epRes['success']) && !empty($epRes['token'])) {
+                $token = (string) $epRes['token'];
+                \App\Models\PaymentTransaction::create([
+                    'transaction_ref' => $token,
+                    'user_id' => $user->id,
+                    'country' => 'GHA',
+                    'currency' => 'GHS',
+                    'amount' => $amount,
+                    'gross_amount' => $amount,
+                    'payment_method' => 'momo',
+                    'provider' => 'ExpressPay_' . $network,
+                    'status' => 'pending',
+                    'service_vertical' => 'RIDE_HAILING',
+                    'gateway_response' => array_merge($epRes, ['phone' => $phone, 'network' => $network]),
+                ]);
+
+                return response()->json([
+                    'success' => true,
+                    'requires_checkout' => true,
+                    'payment_status' => 'pending',
+                    'transaction_ref' => $token,
+                    'token' => $token,
+                    'checkout_url' => $epRes['checkout_url'] ?? null,
+                    'message' => 'Mobile Money payment prompt created. Complete payment to issue your ride request.',
+                ]);
+            }
+        }
+
+        // 2. Fallback: MTN MoMo direct Request-to-Pay API if configured
+        $apiUser = config('services.momo.api_user');
+        $apiKey = config('services.momo.api_key');
+        $subscriptionKey = config('services.momo.subscription_key');
+
+        if (!empty($apiUser) && !empty($apiKey) && !empty($subscriptionKey)) {
+            try {
+                $uuid = (string) Str::uuid();
+                $targetEnv = config('services.momo.target_environment', 'sandbox');
+                $response = \Illuminate\Support\Facades\Http::withHeaders([
+                    'X-Reference-Id' => $uuid,
+                    'X-Target-Environment' => $targetEnv,
+                    'Ocp-Apim-Subscription-Key' => $subscriptionKey,
+                    'Content-Type' => 'application/json',
+                ])->timeout(10)->post('https://ericssonbasicapi2.azure-api.net/collection/v1_0/requesttopay', [
+                    'amount' => (string) $amount,
+                    'currency' => 'GHS',
+                    'externalId' => $txnRef,
+                    'payer' => ['partyIdType' => 'MSISDN', 'partyId' => $phone],
+                    'payerMessage' => 'RideMyCars Trip Payment',
+                    'payeeNote' => $txnRef,
+                ]);
+
+                if ($response->successful()) {
+                    \App\Models\PaymentTransaction::create([
+                        'transaction_ref' => $uuid,
+                        'user_id' => $user->id,
+                        'country' => 'GHA',
+                        'currency' => 'GHS',
+                        'amount' => $amount,
+                        'gross_amount' => $amount,
+                        'payment_method' => 'momo',
+                        'provider' => 'MoMo_' . $network,
+                        'status' => 'pending',
+                        'service_vertical' => 'RIDE_HAILING',
+                        'gateway_response' => ['phone' => $phone, 'network' => $network, 'x_reference_id' => $uuid],
+                    ]);
+
+                    return response()->json([
+                        'success' => true,
+                        'requires_checkout' => false,
+                        'payment_status' => 'pending',
+                        'transaction_ref' => $uuid,
+                        'token' => $uuid,
+                        'message' => "Payment prompt sent to {$phone} ({$network}). Approve the prompt on your phone, then tap Verify Payment.",
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('[RideController::initiateMomoPreAuth] MoMo API error: ' . $e->getMessage());
+            }
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Mobile Money gateway could not initiate a payment prompt right now. Please try again or use Cash Direct Pay.',
+        ], 503);
+    }
+
+    /**
+     * Verify a pre-ride Mobile Money payment before allowing ride creation/dispatch.
+     */
+    public function verifyMomoPreAuth(Request $request): JsonResponse
+    {
+        $request->validate([
+            'transaction_ref' => 'required|string|max:120',
+        ]);
+
+        $user = $request->user() ?? \App\Http\Controllers\Api\DriverApiController::resolveUser($request);
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
+        }
+
+        $ref = trim((string) $request->input('transaction_ref'));
+        $txn = \App\Models\PaymentTransaction::where('transaction_ref', $ref)
+            ->where('user_id', $user->id)
+            ->first();
+
+        if (!$txn) {
+            return response()->json([
+                'success' => false,
+                'paid' => false,
+                'message' => 'Payment transaction not found.',
+            ], 404);
+        }
+
+        if (in_array($txn->status, ['paid', 'succeeded', 'completed'], true)) {
+            return response()->json([
+                'success' => true,
+                'paid' => true,
+                'transaction_ref' => $txn->transaction_ref,
+                'message' => 'Mobile Money payment confirmed.',
+            ]);
+        }
+
+        // Query ExpressPay Ghana transaction status
+        if (str_starts_with((string) $txn->provider, 'ExpressPay') && \App\Services\SettingService::isExpressPayEnabled()) {
+            $queryRes = \App\Services\ExpressPayService::queryTransaction($ref);
+            $resultCode = (int) ($queryRes['result'] ?? 0);
+            if (!empty($queryRes['success']) && $resultCode === 1) {
+                $txn->update([
+                    'status' => 'paid',
+                    'paid_at' => now(),
+                    'gateway_response' => array_merge((array) $txn->gateway_response, ['verify_response' => $queryRes]),
+                ]);
+                return response()->json([
+                    'success' => true,
+                    'paid' => true,
+                    'transaction_ref' => $txn->transaction_ref,
+                    'message' => 'Mobile Money payment verified. Issuing your ride request...',
+                ]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'paid' => false,
+                'status' => 'pending',
+                'message' => $queryRes['result-text'] ?? 'Payment has not been completed yet. Please approve the MoMo prompt first.',
+            ], 200);
+        }
+
+        return response()->json([
+            'success' => false,
+            'paid' => false,
+            'status' => $txn->status,
+            'message' => 'Payment is still awaiting confirmation from your Mobile Money provider.',
         ], 200);
     }
 

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import '../api/api_client.dart';
+import '../constants/api_constants.dart';
 
 class LocalNotificationService {
   LocalNotificationService._();
@@ -10,13 +12,14 @@ class LocalNotificationService {
   final FlutterLocalNotificationsPlugin _notificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  static const String channelId = 'ridemycars_silent_notifications';
-  static const String channelName = 'Ride & Booking Updates';
+  static const String channelId = 'ridemycars_alerts';
+  static const String channelName = 'RideMyCars Alerts & Announcements';
   static const String channelDesc =
-      'Silent updates for rides, bookings, and account notifications';
+      'Real-time ride updates, support replies, and RideMyCars announcements';
 
   final Set<int> _displayedNotificationIds = <int>{};
   bool _initialized = false;
+  bool _tokenRefreshBound = false;
 
   Future<void> initialize({Function(String?)? onSelectNotification}) async {
     if (_initialized) return;
@@ -46,7 +49,6 @@ class LocalNotificationService {
         },
       );
 
-      // Create Android High-Importance Channel
       if (Platform.isAndroid) {
         final androidPlugin = _notificationsPlugin
             .resolvePlatformSpecificImplementation<
@@ -56,25 +58,67 @@ class LocalNotificationService {
           channelId,
           channelName,
           description: channelDesc,
-          importance: Importance.defaultImportance,
-          playSound: false,
-          enableVibration: false,
+          importance: Importance.high,
+          playSound: true,
+          enableVibration: true,
           showBadge: true,
         );
 
         await androidPlugin?.createNotificationChannel(channel);
-
-        // Request runtime permission for Android 13+ (TIRAMISU)
         await androidPlugin?.requestNotificationsPermission();
       }
 
-      // Setup FCM Foreground Listener if Firebase is available
+      try {
+        await FirebaseMessaging.instance.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+      } catch (e) {
+        debugPrint('[FCM] requestPermission warning: $e');
+      }
+
       _setupFcmListeners();
+      await registerFcmToken();
 
       _initialized = true;
       debugPrint('[LocalNotificationService] Initialized successfully');
     } catch (e) {
       debugPrint('[LocalNotificationService] Initialization error: $e');
+    }
+  }
+
+  /// Register Rider's FCM device token with the backend so Admin Broadcasts
+  /// and ride status pushes reach both Android and iOS Rider devices.
+  Future<void> registerFcmToken() async {
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null && token.isNotEmpty) {
+        await _sendTokenToBackend(token);
+      }
+      if (!_tokenRefreshBound) {
+        _tokenRefreshBound = true;
+        FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
+          _sendTokenToBackend(newToken);
+        });
+      }
+    } catch (e) {
+      debugPrint('[FCM] Rider token registration skipped/failed: $e');
+    }
+  }
+
+  Future<void> _sendTokenToBackend(String token) async {
+    try {
+      await ApiClient().dio.post(
+        ApiConstants.fcmToken,
+        data: {
+          'fcm_token': token,
+          'token': token,
+          'device_type': Platform.isIOS ? 'ios' : 'android',
+        },
+      );
+    } catch (e) {
+      debugPrint('[FCM] Rider token upload warning: $e');
     }
   }
 
@@ -102,13 +146,19 @@ class LocalNotificationService {
         final type = (message.data['type'] ?? '').toString().toLowerCase();
         final targetRole = (message.data['target_role'] ?? '').toString().toLowerCase();
         final link = (message.data['link'] ?? '').toString();
-        if (targetRole == 'driver' ||
-            _driverOnlyTypes.contains(type) ||
-            link.startsWith('/driver/')) {
+        final isBroadcast = type == 'admin_broadcast' || type == 'announcement';
+
+        if (!isBroadcast &&
+            (targetRole == 'driver' ||
+                _driverOnlyTypes.contains(type) ||
+                link.startsWith('/driver/'))) {
           debugPrint('[FCM Foreground] Ignored driver-targeted notification on Rider app ($type)');
           return;
         }
-        debugPrint('[FCM Foreground] Received: ${message.notification?.title}');
+        if (isBroadcast && targetRole == 'driver') {
+          return;
+        }
+
         final title = message.notification?.title ??
             message.data['title'] ??
             'RideMyCars Alert';
@@ -125,9 +175,11 @@ class LocalNotificationService {
             lowerBody.contains('rate your driver')) {
           final rideId = int.tryParse((message.data['ride_id'] ?? 0).toString()) ?? 0;
           payload = 'rate_ride:$rideId';
+        } else if (isBroadcast || type == 'support_update') {
+          payload = 'open_notifications';
         }
         final id = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        showNotification(id: id, title: title, body: body, payload: payload);
+        showNotification(id: id, title: title.toString(), body: body.toString(), payload: payload);
       });
     } catch (e) {
       debugPrint('[FCM] listener init skipped/failed: $e');
@@ -143,7 +195,7 @@ class LocalNotificationService {
   }) async {
     try {
       if (!force && _displayedNotificationIds.contains(id)) {
-        return; // Don't repeat on each poll
+        return;
       }
       _displayedNotificationIds.add(id);
 
@@ -152,14 +204,14 @@ class LocalNotificationService {
         channelId,
         channelName,
         channelDescription: channelDesc,
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
-        ticker: 'RideMyCars Update',
-        playSound: false,
-        enableVibration: false,
+        importance: Importance.high,
+        priority: Priority.high,
+        ticker: 'RideMyCars Alert',
+        playSound: true,
+        enableVibration: true,
         icon: '@mipmap/launcher_icon',
         visibility: NotificationVisibility.public,
-        category: AndroidNotificationCategory.status,
+        category: AndroidNotificationCategory.message,
       );
 
       const NotificationDetails platformDetails = NotificationDetails(
@@ -167,7 +219,7 @@ class LocalNotificationService {
         iOS: DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
-          presentSound: false,
+          presentSound: true,
         ),
       );
 

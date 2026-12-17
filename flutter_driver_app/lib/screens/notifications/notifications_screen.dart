@@ -22,6 +22,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   IconData _getIconForType(String type) {
     switch (type) {
+      case 'admin_broadcast':
+      case 'announcement':
+        return Icons.campaign_rounded;
+      case 'support_update':
+        return Icons.support_agent_rounded;
+      case 'vehicle_category_updated':
+        return Icons.verified_rounded;
+      case 'ride_cancelled':
+      case 'delivery_cancelled':
+        return Icons.cancel_rounded;
       case 'ride_accepted':
       case 'ride_assignment':
         return Icons.directions_car_filled_rounded;
@@ -40,6 +50,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Color _getColorForType(String type) {
     switch (type) {
+      case 'admin_broadcast':
+      case 'announcement':
+        return AppColors.primary;
+      case 'support_update':
+        return AppColors.info;
+      case 'vehicle_category_updated':
+        return AppColors.success;
+      case 'ride_cancelled':
+      case 'delivery_cancelled':
+        return AppColors.danger;
       case 'ride_accepted': return AppColors.info;
       case 'en_route': return AppColors.info;
       case 'arrived': return AppColors.warning;
@@ -166,22 +186,30 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 itemBuilder: (context, index) {
                   final n = notifs.notifications[index];
                   final isRead = n['is_read'] == true;
-                  final type = n['type'] ?? 'general';
-                  final title = n['title'] ?? 'Notification';
+                  final type = (n['type'] ?? 'general').toString();
+                  final title = (n['title'] ?? 'Notification').toString();
                   final rawMessage = (n['message'] ?? '').toString();
+                  final preserveExactText = const {
+                    'admin_broadcast',
+                    'announcement',
+                    'support_update',
+                    'vehicle_category_updated',
+                  }.contains(type.toLowerCase());
                   final currencyCode = Provider.of<CountryProvider>(context, listen: false).currencyCode.isNotEmpty
                       ? Provider.of<CountryProvider>(context, listen: false).currencyCode
                       : 'GHS';
-                  final message = rawMessage
-                      .replaceAllMapped(RegExp(r'\$([0-9]+(?:\.[0-9]+)?)'), (m) {
-                        final val = double.tryParse(m.group(1) ?? '0') ?? 0;
-                        return '$currencyCode ${val.round()}';
-                      })
-                      .replaceAllMapped(RegExp(r'\b(GHS|NGN|KES|ZAR|USD|EUR|GBP|CAD)\s*([0-9]+\.[0-9]+)'), (m) {
-                        final code = m.group(1) ?? currencyCode;
-                        final val = double.tryParse(m.group(2) ?? '0') ?? 0;
-                        return '$code ${val.round()}';
-                      });
+                  final message = preserveExactText
+                      ? rawMessage
+                      : rawMessage
+                          .replaceAllMapped(RegExp(r'\$([0-9]+(?:\.[0-9]+)?)'), (m) {
+                            final val = double.tryParse(m.group(1) ?? '0') ?? 0;
+                            return '$currencyCode ${val.round()}';
+                          })
+                          .replaceAllMapped(RegExp(r'\b(GHS|NGN|KES|ZAR|USD|EUR|GBP|CAD)\s*([0-9]+\.[0-9]+)'), (m) {
+                            final code = m.group(1) ?? currencyCode;
+                            final val = double.tryParse(m.group(2) ?? '0') ?? 0;
+                            return '$code ${val.round()}';
+                          });
                   final timeAgo = n['time_ago'] ?? '';
                   final notifId = n['id'] is num ? (n['id'] as num).toInt() : int.tryParse(n['id']?.toString() ?? '0') ?? 0;
 

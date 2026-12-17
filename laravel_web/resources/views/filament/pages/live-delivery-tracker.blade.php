@@ -40,7 +40,7 @@
                 <div class="bg-white dark:bg-[#111] rounded-2xl border border-gray-200 dark:border-white/10 p-5 shadow-sm space-y-4">
                     <div class="flex items-center justify-between">
                         <h3 class="font-extrabold text-base text-gray-900 dark:text-white flex items-center gap-2">
-                            <span>Active Orders</span>
+                            <span>Package Deliveries</span>
                             <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-300" x-text="filteredOrders.length"></span>
                         </h3>
                         <span class="text-[11px] font-bold text-gray-400 bg-gray-50 dark:bg-white/5 px-2 py-0.5 rounded-md">Zone 1</span>
@@ -71,13 +71,16 @@
                         <button @click="selectedFilter = 'COMPLETED'" :class="selectedFilter === 'COMPLETED' ? 'bg-emerald-600 text-white font-bold' : 'bg-gray-100 dark:bg-white/5 text-gray-600 dark:text-gray-400 hover:bg-gray-200'" class="px-3 py-1.5 rounded-lg text-xs transition-colors">
                             Completed
                         </button>
+                        <button @click="selectedFilter = 'CANCELLED'" :class="selectedFilter === 'CANCELLED' ? 'bg-gray-700 text-white font-bold' : 'bg-gray-100 dark:bg-white/5 text-gray-600 dark:text-gray-400 hover:bg-gray-200'" class="px-3 py-1.5 rounded-lg text-xs transition-colors">
+                            Cancelled
+                        </button>
                     </div>
 
                     <!-- Order Cards List -->
                     <div class="space-y-3 max-h-[340px] overflow-y-auto pr-1">
                         <template x-if="filteredOrders.length === 0">
                             <div class="p-6 text-center text-gray-400 text-xs italic">
-                                No active delivery orders match your search.
+                                No package deliveries found. Only package delivery orders are tracked here (regular rides are excluded).
                             </div>
                         </template>
 
@@ -102,12 +105,12 @@
 
                                 <div class="grid grid-cols-2 gap-2 text-xs mb-2">
                                     <div class="text-gray-600 dark:text-gray-400">
-                                        <span class="text-gray-400 block text-[10px]">Driver</span>
+                                        <span class="text-gray-400 block text-[10px]">Courier / Driver</span>
                                         <span class="font-bold text-gray-900 dark:text-white" x-text="order.driver ? order.driver.name : 'Unassigned'"></span>
                                     </div>
                                     <div class="text-gray-600 dark:text-gray-400 text-right">
-                                        <span class="text-gray-400 block text-[10px]">Vehicle / Time</span>
-                                        <span class="font-semibold text-gray-800 dark:text-gray-200" x-text="`${order.vehicle_type} (${order.elapsed_time})`"></span>
+                                        <span class="text-gray-400 block text-[10px]">Package / Service</span>
+                                        <span class="font-semibold text-gray-800 dark:text-gray-200" x-text="`${order.package ? order.package.category : 'Parcel'} • ${order.delivery_type || order.vehicle_type}`"></span>
                                     </div>
                                 </div>
 
@@ -150,6 +153,52 @@
                             </template>
                         </div>
 
+                        <!-- 0. Package Specification Details -->
+                        <template x-if="selectedOrder.package">
+                            <div class="border-t border-gray-100 dark:border-white/10 pt-4 space-y-3">
+                                <div class="flex items-center justify-between">
+                                    <h4 class="text-xs font-extrabold uppercase tracking-wider text-gray-400">PACKAGE DETAILS</h4>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300" x-text="`${selectedOrder.delivery_type || 'Instant'} • ${selectedOrder.distance_km || 0} km`"></span>
+                                </div>
+                                <div class="p-3.5 bg-gray-50 dark:bg-[#161616] rounded-xl border border-gray-100 dark:border-white/5 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Category</span>
+                                        <span class="font-bold text-gray-900 dark:text-white" x-text="selectedOrder.package.category"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Size / Qty</span>
+                                        <span class="font-bold text-gray-900 dark:text-white" x-text="`${selectedOrder.package.size} (x${selectedOrder.package.quantity || 1})`"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Weight</span>
+                                        <span class="font-bold text-gray-900 dark:text-white" x-text="selectedOrder.package.weight_kg ? `${selectedOrder.package.weight_kg} kg` : 'N/A'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Delivery OTP</span>
+                                        <span class="font-mono font-black text-amber-600 dark:text-amber-400" x-text="selectedOrder.package.delivery_otp || 'N/A'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Declared Value</span>
+                                        <span class="font-bold text-gray-900 dark:text-white" x-text="selectedOrder.package.declared_value ? `${selectedOrder.currency_symbol || 'GH₵'} ${selectedOrder.package.declared_value}` : 'N/A'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Created (Ghana GMT)</span>
+                                        <span class="font-semibold text-gray-700 dark:text-gray-300" x-text="selectedOrder.created_at_ghana || selectedOrder.elapsed_time"></span>
+                                    </div>
+                                    <div class="col-span-2 sm:col-span-3 pt-1 border-t border-gray-200 dark:border-white/5">
+                                        <span class="text-[10px] text-gray-400 block uppercase font-bold">Description &amp; Handling</span>
+                                        <span class="text-gray-700 dark:text-gray-300" x-text="selectedOrder.package.description"></span>
+                                        <template x-if="selectedOrder.package.special_handling">
+                                            <span class="ml-2 inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold" x-text="selectedOrder.package.special_handling"></span>
+                                        </template>
+                                        <template x-if="selectedOrder.package.has_prescription">
+                                            <span class="ml-1 inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">Rx Prescription</span>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+
                         <!-- 1. Participant Information -->
                         <div class="border-t border-gray-100 dark:border-white/10 pt-4 space-y-3">
                             <h4 class="text-xs font-extrabold uppercase tracking-wider text-gray-400">PARTICIPANT INFORMATION</h4>
@@ -160,10 +209,11 @@
                                     <span class="font-extrabold text-brand-600 dark:text-brand-400 uppercase tracking-wider block text-[10px]">SENDER</span>
                                     <div class="font-bold text-gray-900 dark:text-white text-sm" x-text="selectedOrder.sender.name"></div>
                                     <div class="text-gray-500 leading-snug">
-                                        <strong class="text-gray-700 dark:text-gray-300">Accra Digital Address:</strong><br>
+                                        <strong class="text-gray-700 dark:text-gray-300">Contact Phone:</strong> <span class="font-bold text-gray-800 dark:text-gray-200" x-text="selectedOrder.sender.phone || 'N/A'"></span><br>
+                                        <strong class="text-gray-700 dark:text-gray-300">Pickup Address:</strong><br>
                                         <span x-text="selectedOrder.sender.address"></span>
                                     </div>
-                                    <div class="text-[10px] text-gray-400 pt-1" x-text="`Merchant: ${selectedOrder.merchant_account}`"></div>
+                                    <div class="text-[10px] text-gray-400 pt-1" x-text="`Customer: ${selectedOrder.merchant_account}`"></div>
                                 </div>
 
                                 <!-- RECEIVER -->

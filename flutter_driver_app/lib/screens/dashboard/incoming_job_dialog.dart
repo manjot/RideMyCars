@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/sound_service.dart';
 import '../../providers/country_provider.dart';
+import '../../providers/driver_provider.dart';
 
 class IncomingJobDialog extends StatefulWidget {
   final Map<String, dynamic> request;
@@ -26,6 +27,7 @@ class _IncomingJobDialogState extends State<IncomingJobDialog> with SingleTicker
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
   bool _isAccepting = false;
+  bool _autoClosed = false;
   Timer? _countdownTimer;
   int _remainingSeconds = 300;
 
@@ -70,8 +72,10 @@ class _IncomingJobDialogState extends State<IncomingJobDialog> with SingleTicker
         }
       } else {
         timer.cancel();
-        if (mounted) {
-          _handleDecline();
+        if (mounted && !_autoClosed && !_isAccepting) {
+          _autoClosed = true;
+          SoundService.instance.stopRingtone();
+          Navigator.of(context, rootNavigator: true).maybePop();
         }
       }
     });
@@ -125,6 +129,8 @@ class _IncomingJobDialogState extends State<IncomingJobDialog> with SingleTicker
   }
 
   void _handleDecline() {
+    _autoClosed = true;
+    _countdownTimer?.cancel();
     SoundService.instance.stopRingtone();
     widget.onDecline();
   }
@@ -293,11 +299,69 @@ class _IncomingJobDialogState extends State<IncomingJobDialog> with SingleTicker
     );
   }
 
+  bool _matchesRequest(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final aAssign = (a['assignment_id'] ?? '').toString();
+    final bAssign = (b['assignment_id'] ?? '').toString();
+    if (aAssign.isNotEmpty && bAssign.isNotEmpty && aAssign == bAssign) return true;
+
+    final aRide = (a['ride_id'] ?? '').toString();
+    final bRide = (b['ride_id'] ?? '').toString();
+    if (aRide.isNotEmpty && bRide.isNotEmpty && aRide == bRide) return true;
+
+    final aDel = (a['package_delivery_id'] ?? a['delivery_id'] ?? '').toString();
+    final bDel = (b['package_delivery_id'] ?? b['delivery_id'] ?? '').toString();
+    if (aDel.isNotEmpty && bDel.isNotEmpty && aDel == bDel) return true;
+
+    final aBook = (a['driver_booking_id'] ?? a['booking_id'] ?? '').toString();
+    final bBook = (b['driver_booking_id'] ?? b['booking_id'] ?? '').toString();
+    if (aBook.isNotEmpty && bBook.isNotEmpty && aBook == bBook) return true;
+
+    final aId = (a['id'] ?? '').toString();
+    final bId = (b['id'] ?? '').toString();
+    return aId.isNotEmpty && bId.isNotEmpty && aId == bId && (a['type'] == b['type']);
+  }
+
+  String _formatVehicleCategory(dynamic raw) {
+    final v = (raw ?? '').toString().trim().toLowerCase();
+    if (v.contains('lux') || v.contains('suv')) return 'Luxury SUV';
+    if (v.contains('stand') || v.contains('comfort') || v.contains('sedan')) return 'Standard / Comfort';
+    if (v.contains('econ')) return 'Economy';
+    if (v.isEmpty) return '';
+    return v[0].toUpperCase() + v.substring(1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final request = widget.request;
+    final driverProv = context.watch<DriverProvider>();
+    final stillPending = driverProv.pendingRequests.any((r) => _matchesRequest(r, request));
+    if (!stillPending && !_isAccepting && !_autoClosed) {
+      _autoClosed = true;
+      _countdownTimer?.cancel();
+      SoundService.instance.stopRingtone();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        Navigator.of(context, rootNavigator: true).maybePop();
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Ride request was cancelled by the rider or is no longer available.'),
+            backgroundColor: Colors.orange,
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 3),
+          ),
+        );
+      });
+    }
+
     final ride = request['ride'] is Map ? request['ride'] as Map<String, dynamic> : null;
     final booking = request['driver_booking'] is Map ? request['driver_booking'] as Map<String, dynamic> : null;
+    final vehicleCategoryLabel = _formatVehicleCategory(
+      request['vehicle_category_label'] ??
+          request['vehicle_category'] ??
+          request['vehicle_type'] ??
+          ride?['vehicle_type'],
+    );
 
     final rawFare = request['fare'] ?? request['total_price'] ?? ride?['fare'] ?? ride?['total_amount'] ?? booking?['total_price'] ?? 0.0;
     final fare = double.tryParse(rawFare.toString()) ?? 0.0;
@@ -548,6 +612,26 @@ class _IncomingJobDialogState extends State<IncomingJobDialog> with SingleTicker
                           fontSize: 17,
                         ),
                       ),
+                      if (!isDelivery && !isChauffeur && vehicleCategoryLabel.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: AppColors.primary.withOpacity(0.5)),
+                          ),
+                          child: Text(
+                            vehicleCategoryLabel.toUpperCase(),
+                            style: const TextStyle(
+                              color: AppColors.primary,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 2),
                       Text(
                         isDelivery ? 'Sender: $customerName' : 'Customer: $customerName',

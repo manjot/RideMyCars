@@ -29,15 +29,24 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
 
   bool _isChauffeur = false;
 
-  // 1. Vehicle Certificates State
+  // 1. Vehicle Certificates, Photos & Category State
   final _insurancePolicyCtrl = TextEditingController();
   final _insuranceExpiryCtrl = TextEditingController();
   final _roadworthyNumberCtrl = TextEditingController();
   final _roadworthyExpiryCtrl = TextEditingController();
   XFile? _insuranceFile;
   XFile? _roadworthyFile;
+  XFile? _interiorFile;
+  XFile? _exteriorFile;
   String? _existingInsuranceUrl;
   String? _existingRoadworthyUrl;
+  String? _existingInteriorUrl;
+  String? _existingExteriorUrl;
+  String _vehicleCategory = 'economy';
+  String? _approvedVehicleCategory;
+  String? _vehicleCategoryLabel;
+  String _vehiclePhotosStatus = 'pending';
+  String? _vehiclePhotosRejection;
   String _vehicleCertStatus = 'pending';
   String? _vehicleCertRejection;
 
@@ -119,8 +128,8 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
             profile['is_chauffeur'] == true ||
             data['driver_type'] == 'chauffeur';
 
-        // Vehicle Certificates
-        final vCert = verifs['vehicle_certificates'] ?? {};
+        // Vehicle Certificates, Photos & Category
+        final vCert = verifs['vehicle_certificates'] ?? data['vehicle_certificates'] ?? {};
         _vehicleCertStatus = vCert['status'] ?? profile['insurance_status'] ?? 'pending';
         _vehicleCertRejection = vCert['rejection_reason'] ?? profile['insurance_rejection_reason'];
         _insurancePolicyCtrl.text = vCert['insurance_policy_number'] ?? profile['insurance_policy_number'] ?? '';
@@ -129,6 +138,35 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
         _roadworthyExpiryCtrl.text = vCert['roadworthy_expiry'] ?? profile['roadworthy_expiry'] ?? '';
         _existingInsuranceUrl = _resolveStorageUrl(vCert['insurance_scan'] ?? profile['insurance_certificate']);
         _existingRoadworthyUrl = _resolveStorageUrl(vCert['roadworthy_scan'] ?? profile['roadworthy_certificate']);
+        _existingInteriorUrl = _resolveStorageUrl(
+          vCert['vehicle_interior_photo_url'] ??
+              vCert['vehicle_interior_photo'] ??
+              profile['vehicle_interior_photo_url'] ??
+              profile['vehicle_interior_photo'],
+        );
+        _existingExteriorUrl = _resolveStorageUrl(
+          vCert['vehicle_exterior_photo_url'] ??
+              vCert['vehicle_exterior_photo'] ??
+              profile['vehicle_exterior_photo_url'] ??
+              profile['vehicle_exterior_photo'],
+        );
+        final rawCat = (vCert['vehicle_category'] ??
+                profile['vehicle_category'] ??
+                vCert['approved_vehicle_category'] ??
+                profile['approved_vehicle_category'] ??
+                'economy')
+            .toString()
+            .toLowerCase();
+        _vehicleCategory = ['economy', 'standard', 'luxury'].contains(rawCat)
+            ? rawCat
+            : (rawCat.contains('lux') || rawCat.contains('suv')
+                ? 'luxury'
+                : (rawCat.contains('stand') || rawCat.contains('comfort') ? 'standard' : 'economy'));
+        final rawApproved = (vCert['approved_vehicle_category'] ?? profile['approved_vehicle_category'])?.toString().trim();
+        _approvedVehicleCategory = (rawApproved != null && rawApproved.isNotEmpty) ? rawApproved.toLowerCase() : null;
+        _vehicleCategoryLabel = (vCert['vehicle_category_label'] ?? profile['vehicle_category_label'])?.toString();
+        _vehiclePhotosStatus = (vCert['vehicle_photos_status'] ?? profile['vehicle_photos_status'] ?? 'pending').toString();
+        _vehiclePhotosRejection = (vCert['vehicle_photos_rejection_reason'] ?? profile['vehicle_photos_rejection_reason'])?.toString();
 
         // ID Card
         final idData = verifs['id_card'] ?? {};
@@ -299,10 +337,22 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
     );
   }
 
-  // Submit Vehicle Certificates
+  // Submit Vehicle Certificates, Photos & Category
   Future<void> _submitVehicleCertificates() async {
     if (_insuranceFile == null && _existingInsuranceUrl == null) {
       _showToast('Please upload your Insurance Certificate scan.', isError: true);
+      return;
+    }
+    if (_interiorFile == null && _existingInteriorUrl == null) {
+      _showToast('Please upload a clear interior photo of your vehicle.', isError: true);
+      return;
+    }
+    if (_exteriorFile == null && _existingExteriorUrl == null) {
+      _showToast('Please upload a clear exterior photo of your vehicle.', isError: true);
+      return;
+    }
+    if (_vehicleCategory.isEmpty) {
+      _showToast('Please select your vehicle category.', isError: true);
       return;
     }
 
@@ -314,11 +364,18 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
       roadworthyNumber: _roadworthyNumberCtrl.text.trim(),
       roadworthyExpiry: _roadworthyExpiryCtrl.text.trim(),
       roadworthyScan: _roadworthyFile,
+      vehicleInteriorPhoto: _interiorFile,
+      vehicleExteriorPhoto: _exteriorFile,
+      vehicleCategory: _vehicleCategory,
     );
     setState(() => _isSubmitting = false);
 
     _showToast(res['message'], isError: !res['success']);
     if (res['success']) {
+      setState(() {
+        _interiorFile = null;
+        _exteriorFile = null;
+      });
       _loadVerificationData();
     }
   }
@@ -455,7 +512,7 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
           unselectedLabelColor: AppColors.textMuted,
           labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
           tabs: [
-            const Tab(text: 'Vehicle Certs'),
+            const Tab(text: 'Vehicle & Photos'),
             const Tab(text: 'ID Card'),
             const Tab(text: 'Driver License'),
             Tab(
@@ -500,23 +557,231 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
   }
 
   // -------------------------------------------------------------
-  // TAB 1: VEHICLE CERTIFICATES (INSURANCE & ROADWORTHY/FITNESS)
+  // TAB 1: VEHICLE CERTIFICATES, INTERIOR/EXTERIOR PHOTOS & CATEGORY
   // -------------------------------------------------------------
+  String _categoryLabelFor(String code) {
+    switch (code.toLowerCase()) {
+      case 'standard':
+      case 'comfort':
+        return 'Standard / Comfort';
+      case 'luxury':
+      case 'luxury_suv':
+      case 'suv':
+        return 'Luxury SUV';
+      default:
+        return 'Economy';
+    }
+  }
+
+  Widget _buildVehicleCategoryTile({
+    required String value,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final isSelected = _vehicleCategory == value;
+    return GestureDetector(
+      onTap: () => setState(() => _vehicleCategory = value),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.primary.withOpacity(0.14) : AppColors.surfaceDark,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? AppColors.primary : Colors.white12,
+            width: isSelected ? 1.8 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isSelected ? AppColors.primary : Colors.white10,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                icon,
+                color: isSelected ? AppColors.backgroundDark : AppColors.textLight,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: isSelected ? AppColors.primary : AppColors.textLight,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              isSelected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+              color: isSelected ? AppColors.primary : AppColors.textMuted,
+              size: 22,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildVehicleCertificatesTab() {
+    final assignedLabel = _approvedVehicleCategory != null
+        ? _categoryLabelFor(_approvedVehicleCategory!)
+        : (_vehicleCategoryLabel != null && _vehicleCategoryLabel!.isNotEmpty ? _vehicleCategoryLabel! : null);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildStatusBanner(
-            title: 'Vehicle Roadworthiness & Insurance Verification',
+            title: 'Vehicle Verification, Photos & Category',
             status: _vehicleCertStatus,
-            rejectionReason: _vehicleCertRejection,
-            verifiedDesc: 'Your vehicle insurance & roadworthiness certificates are fully verified and active.',
-            pendingDesc: 'Certificates are currently under compliance review by the safety dispatch team.',
-            actionDesc: 'Upload current insurance policy & roadworthy certificates for vehicle dispatch approval.',
+            rejectionReason: _vehicleCertRejection ?? _vehiclePhotosRejection,
+            verifiedDesc: 'Your vehicle certificates and photos are verified. Ride requests match your assigned category.',
+            pendingDesc: 'Vehicle certificates and interior/exterior photos are under admin review for category approval.',
+            actionDesc: 'Upload insurance, roadworthy certificate, interior & exterior vehicle photos, and select your vehicle category.',
+          ),
+          const SizedBox(height: 14),
+
+          // Admin-Assigned Vehicle Category Status Banner
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _approvedVehicleCategory != null
+                  ? AppColors.success.withOpacity(0.12)
+                  : AppColors.primary.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _approvedVehicleCategory != null
+                    ? AppColors.success.withOpacity(0.45)
+                    : AppColors.primary.withOpacity(0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _approvedVehicleCategory != null ? Icons.verified_rounded : Icons.category_rounded,
+                  color: _approvedVehicleCategory != null ? AppColors.success : AppColors.primary,
+                  size: 22,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _approvedVehicleCategory != null
+                            ? 'Admin-Approved Dispatch Category: $assignedLabel'
+                            : 'Requested Category: ${_categoryLabelFor(_vehicleCategory)} (Pending Admin Review)',
+                        style: TextStyle(
+                          color: _approvedVehicleCategory != null ? AppColors.success : AppColors.primary,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _approvedVehicleCategory != null
+                            ? 'You will receive ride requests strictly for $assignedLabel trips.'
+                            : 'Admins inspect your vehicle interior & exterior photos before assigning your final ride category.',
+                        style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5, height: 1.3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 20),
+
+          // Vehicle Category Selector
+          _buildSectionHeader(Icons.directions_car_filled_rounded, 'Vehicle Category (Required)'),
+          const SizedBox(height: 6),
+          const Text(
+            'Select the category that best matches your vehicle. Admin will review your photos to confirm and assign your official category.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          _buildVehicleCategoryTile(
+            value: 'economy',
+            title: 'Economy',
+            subtitle: 'Everyday affordable sedans & compact hatchbacks',
+            icon: Icons.directions_car_outlined,
+          ),
+          _buildVehicleCategoryTile(
+            value: 'standard',
+            title: 'Standard / Comfort',
+            subtitle: 'Mid-size comfortable sedans with extra legroom & AC',
+            icon: Icons.time_to_leave_rounded,
+          ),
+          _buildVehicleCategoryTile(
+            value: 'luxury',
+            title: 'Luxury SUV',
+            subtitle: 'Executive SUVs and premium luxury vehicles',
+            icon: Icons.airport_shuttle_rounded,
+          ),
+          const SizedBox(height: 18),
+
+          // Interior & Exterior Vehicle Photos (Required)
+          _buildSectionHeader(Icons.photo_camera_rounded, 'Vehicle Photos (Interior & Exterior Required)'),
+          const SizedBox(height: 6),
+          if (_vehiclePhotosStatus.toLowerCase() == 'rejected' &&
+              _vehiclePhotosRejection != null &&
+              _vehiclePhotosRejection!.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.danger.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.danger.withOpacity(0.4)),
+              ),
+              child: Text(
+                'Photo review note: $_vehiclePhotosRejection',
+                style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          const SizedBox(height: 6),
+          _buildImagePickerCard(
+            title: 'Vehicle Exterior Photo *',
+            subtitle: 'Clear full-view photo of the outside of your car showing body condition & plate number',
+            file: _exteriorFile,
+            existingUrl: _existingExteriorUrl,
+            onPick: () => _showImageSourcePicker((f) => setState(() => _exteriorFile = f)),
+            onRemove: () => setState(() {
+              _exteriorFile = null;
+              _existingExteriorUrl = null;
+            }),
+          ),
+          const SizedBox(height: 12),
+          _buildImagePickerCard(
+            title: 'Vehicle Interior Photo *',
+            subtitle: 'Clear photo of the seats, dashboard, and cabin cleanliness for category verification',
+            file: _interiorFile,
+            existingUrl: _existingInteriorUrl,
+            onPick: () => _showImageSourcePicker((f) => setState(() => _interiorFile = f)),
+            onRemove: () => setState(() {
+              _interiorFile = null;
+              _existingInteriorUrl = null;
+            }),
+          ),
+          const SizedBox(height: 24),
 
           // Insurance Section
           _buildSectionHeader(Icons.security_rounded, 'Motor Insurance Policy'),
@@ -536,7 +801,7 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
           ),
           const SizedBox(height: 14),
           _buildImagePickerCard(
-            title: 'Insurance Certificate Scan / Photo',
+            title: 'Insurance Certificate Scan / Photo *',
             subtitle: 'Upload a clear photo showing policy number, validity dates, and vehicle chassis/reg',
             file: _insuranceFile,
             existingUrl: _existingInsuranceUrl,
@@ -579,7 +844,7 @@ class _VerificationDocumentsScreenState extends State<VerificationDocumentsScree
           const SizedBox(height: 28),
 
           _buildSubmitButton(
-            title: 'Submit Vehicle Certificates',
+            title: 'Submit Vehicle Verification',
             isSubmitting: _isSubmitting,
             onPressed: _submitVehicleCertificates,
           ),

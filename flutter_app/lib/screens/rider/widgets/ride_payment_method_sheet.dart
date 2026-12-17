@@ -32,7 +32,7 @@ class RidePaymentSelection {
       case 'rmc_account':
         return 'Pay from RMC Account';
       default:
-        return 'Authorize.Net (A Visa Solution)';
+        return 'Cash Direct Pay';
     }
   }
 
@@ -84,7 +84,7 @@ class RidePaymentMethodSheet extends StatefulWidget {
 
   static Future<RidePaymentSelection?> show(
     BuildContext context, {
-    String currentMethod = 'authorizenet',
+    String currentMethod = 'cash',
     String? currentMomoPhone,
     String? currentMomoNetwork,
     String serviceType = 'ride',

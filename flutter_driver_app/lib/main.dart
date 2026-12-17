@@ -10,7 +10,10 @@ import 'providers/auth_provider.dart';
 import 'providers/country_provider.dart';
 import 'providers/driver_provider.dart';
 import 'providers/notification_provider.dart';
+import 'screens/notifications/notifications_screen.dart';
 import 'screens/splash_screen.dart';
+
+final GlobalKey<NavigatorState> driverNavigatorKey = GlobalKey<NavigatorState>();
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -25,38 +28,64 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     LocalNotificationService.instance.isDriverSwitchOnline = switchStates['isDriverOnline'] ?? false;
     LocalNotificationService.instance.isActiveChauffeurSwitchOnline = switchStates['isChauffeurOnline'] ?? false;
 
+    final type = (message.data['type'] ?? '').toString().toLowerCase();
+    final targetRole = (message.data['target_role'] ?? '').toString().toLowerCase();
+    if (targetRole == 'rider') return;
+
     final title = message.notification?.title ??
         message.data['title'] ??
-        '🚨 New Ride Order Request!';
+        (LocalNotificationService.instance.isOrderAlertType(type)
+            ? '🚨 New Ride Order Request!'
+            : 'RideMyCars Driver Notice');
     final body = message.notification?.body ??
         message.data['message'] ??
         message.data['body'] ??
-        'Incoming order request. Tap to open and accept.';
-    final type = (message.data['type'] ?? 'ride').toString();
+        'You have a new update.';
 
-    if (!LocalNotificationService.instance.isOrderTypeAllowed(type, title: title)) {
-      debugPrint('[Driver FCM Background] Suppressed order notification ($type) because corresponding switch is OFF');
-      return;
+    if (LocalNotificationService.instance.isOrderAlertType(type, title: title)) {
+      if (!LocalNotificationService.instance.isOrderTypeAllowed(type, title: title)) {
+        debugPrint('[Driver FCM Background] Suppressed order notification ($type) because corresponding switch is OFF');
+        return;
+      }
+
+      final orderId = message.data['ride_id'] ??
+          message.data['booking_id'] ??
+          message.data['delivery_id'] ??
+          message.messageId ??
+          (DateTime.now().millisecondsSinceEpoch ~/ 1000);
+
+      await LocalNotificationService.instance.showIncomingOrderAlert(
+        title: title,
+        body: body,
+        orderKey: '${type}_$orderId',
+        forceRefresh: true,
+      );
+      await SoundService.instance.startIncomingOrderRingtone(
+        orderType: type.isNotEmpty ? type : 'ride',
+        orderId: orderId,
+        title: title,
+        body: body,
+      );
+    } else if (type == 'ride_cancelled' || type == 'delivery_cancelled' || type == 'cancelled') {
+      await LocalNotificationService.instance.cancelIncomingOrderAlert();
+      await SoundService.instance.stopRingtone();
+      await LocalNotificationService.instance.showAnnouncementNotification(
+        id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        title: title,
+        body: body,
+        payload: '/notifications',
+        force: true,
+      );
+    } else {
+      // Admin broadcasts, support ticket replies, vehicle category updates — deliver even when offline without alarm ringtone
+      await LocalNotificationService.instance.showAnnouncementNotification(
+        id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        title: title,
+        body: body,
+        payload: '/notifications',
+        force: true,
+      );
     }
-
-    final orderId = message.data['ride_id'] ??
-        message.data['booking_id'] ??
-        message.data['delivery_id'] ??
-        message.messageId ??
-        (DateTime.now().millisecondsSinceEpoch ~/ 1000);
-
-    await LocalNotificationService.instance.showIncomingOrderAlert(
-      title: title,
-      body: body,
-      orderKey: '${type}_$orderId',
-      forceRefresh: true,
-    );
-    await SoundService.instance.startIncomingOrderRingtone(
-      orderType: type,
-      orderId: orderId,
-      title: title,
-      body: body,
-    );
   } catch (e) {
     debugPrint('[Driver FCM Background] Error displaying notification: $e');
   }
@@ -71,7 +100,15 @@ void main() async {
     debugPrint('Firebase init: $e');
   }
   try {
-    await LocalNotificationService.instance.initialize();
+    void openNotifications(String? payload) {
+      if (payload == '/notifications') {
+        driverNavigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+        );
+      }
+    }
+    LocalNotificationService.instance.onNotificationTap = openNotifications;
+    await LocalNotificationService.instance.initialize(onSelectNotification: openNotifications);
     // Proactively register or update device FCM token
     LocalNotificationService.instance.syncFcmToken();
   } catch (e) {
@@ -93,6 +130,7 @@ class RideMyCarsDriverApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => NotificationProvider()),
       ],
       child: MaterialApp(
+        navigatorKey: driverNavigatorKey,
         title: 'Driver Partner',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
