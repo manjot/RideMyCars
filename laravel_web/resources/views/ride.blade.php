@@ -18,7 +18,7 @@
         @endphp
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
         <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <script src="https://maps.googleapis.com/maps/api/js?key={{ $gmapsKey }}&libraries=places,geometry"></script>
+        <script async src="https://maps.googleapis.com/maps/api/js?key={{ $gmapsKey }}&libraries=places,geometry&loading=async"></script>
         <style>
             .pac-container {
                 border-radius: 16px;
@@ -448,22 +448,38 @@
                                     <div class="flex-1 min-w-0 pr-1">
                                         <input type="text" id="pickup_location" name="pickup_location" x-model="pickup" required
                                                @input.debounce.250ms="onPickupInput()"
-                                               @focus="if(pickupSuggestions.length > 0) showPickupSuggestions = true"
+                                               @focus="mapPinMode = 'pickup'; if(pickupSuggestions.length > 0) showPickupSuggestions = true"
                                                @keydown.enter.prevent="autoSelectOrGeocodePickup()"
                                                @blur="setTimeout(() => { showPickupSuggestions = false; }, 250)"
                                                placeholder="Pickup location" 
+                                               aria-label="Pickup location"
                                                class="w-full bg-transparent text-sm font-semibold text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none truncate">
                                     </div>
 
-                                    <!-- Action Buttons: Clear & GPS Locate -->
+                                    <!-- Action Buttons: Clear, Pin on Map & GPS Locate -->
                                     <div class="flex items-center gap-1 shrink-0">
                                         <!-- Quick Clear Button -->
                                         <button type="button" 
                                                 x-show="pickup && pickup.length > 0" 
                                                 @click="pickup = ''; pickupLat = null; pickupLng = null; pickupSuggestions = []; showPickupSuggestions = false; locationAccuracyText = ''; updateMapRoute();" 
                                                 class="w-7 h-7 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-white/10 flex items-center justify-center text-xs transition-colors cursor-pointer"
-                                                title="Clear pickup">
+                                                title="Clear pickup"
+                                                aria-label="Clear pickup">
                                             ✕
+                                        </button>
+
+                                        <!-- Drop Pickup Pin on Map Button -->
+                                        <button type="button"
+                                                id="pin_pickup_on_map_btn"
+                                                @click="activatePinMode('pickup')"
+                                                title="Drop pickup pin on map"
+                                                aria-label="Drop pickup pin on map"
+                                                class="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+                                                :class="mapPinMode === 'pickup' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/40' : 'text-gray-400 hover:text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'">
+                                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                                                <circle cx="12" cy="10" r="3"></circle>
+                                            </svg>
                                         </button>
 
                                         <!-- Sleek GPS Crosshair Button -->
@@ -569,21 +585,40 @@
                                     <div class="flex-1 min-w-0 pr-1">
                                         <input type="text" id="dropoff_location" name="dropoff_location" x-model="dropoff" required
                                                @input.debounce.250ms="onDropoffInput()"
-                                               @focus="if(dropoffSuggestions.length > 0) showDropoffSuggestions = true"
+                                               @focus="mapPinMode = 'dropoff'; if(dropoffSuggestions.length > 0) showDropoffSuggestions = true"
                                                @keydown.enter.prevent="autoSelectOrGeocodeDropoff()"
                                                @blur="setTimeout(() => { showDropoffSuggestions = false; }, 250)"
                                                placeholder="Where to? (Enter destination)" 
+                                               aria-label="Destination location"
                                                class="w-full bg-transparent text-sm font-semibold text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none truncate">
                                     </div>
 
-                                    <!-- Clear Dropoff Button -->
-                                    <button type="button" 
-                                            x-show="dropoff && dropoff.length > 0" 
-                                            @click="dropoff = ''; dropoffLat = null; dropoffLng = null; dropoffSuggestions = []; showDropoffSuggestions = false; updateMapRoute();" 
-                                            class="w-7 h-7 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-white/10 flex items-center justify-center text-xs transition-colors shrink-0 cursor-pointer"
-                                            title="Clear destination">
-                                        ✕
-                                    </button>
+                                    <!-- Action Buttons: Clear & Drop Destination Pin on Map -->
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <!-- Clear Dropoff Button -->
+                                        <button type="button" 
+                                                x-show="dropoff && dropoff.length > 0" 
+                                                @click="dropoff = ''; dropoffLat = null; dropoffLng = null; dropoffSuggestions = []; showDropoffSuggestions = false; dropoffAccuracyText = ''; updateMapRoute();" 
+                                                class="w-7 h-7 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-white/10 flex items-center justify-center text-xs transition-colors cursor-pointer"
+                                                title="Clear destination"
+                                                aria-label="Clear destination">
+                                            ✕
+                                        </button>
+
+                                        <!-- Drop Destination Pin on Map Button -->
+                                        <button type="button"
+                                                id="pin_dropoff_on_map_btn"
+                                                @click="activatePinMode('dropoff')"
+                                                title="Drop destination pin on map"
+                                                aria-label="Drop destination pin on map"
+                                                class="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+                                                :class="mapPinMode === 'dropoff' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500/40' : 'text-gray-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40'">
+                                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                                                <circle cx="12" cy="10" r="3"></circle>
+                                            </svg>
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <!-- Dropoff Suggestions Dropdown Overlay -->
@@ -604,12 +639,14 @@
                             </div>
 
                             <!-- Real-Time Accuracy / Map Drag Hint Badge -->
-                            <div x-show="locationAccuracyText" x-cloak class="flex items-center justify-between text-[11px] text-emerald-600 dark:text-emerald-400 font-bold px-1.5 pt-0.5">
-                                <div class="flex items-center gap-1.5 min-w-0">
-                                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-                                    <span class="truncate" x-text="locationAccuracyText"></span>
+                            <div x-show="locationAccuracyText || dropoffAccuracyText" x-cloak class="flex items-center justify-between text-[11px] font-bold px-1.5 pt-0.5 gap-2">
+                                <div class="flex items-center gap-1.5 min-w-0"
+                                     :class="mapPinMode === 'dropoff' && dropoffAccuracyText ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'">
+                                    <span class="w-2 h-2 rounded-full animate-pulse shrink-0"
+                                          :class="mapPinMode === 'dropoff' && dropoffAccuracyText ? 'bg-rose-500' : 'bg-emerald-500'"></span>
+                                    <span class="truncate" x-text="(mapPinMode === 'dropoff' && dropoffAccuracyText) ? dropoffAccuracyText : (locationAccuracyText || dropoffAccuracyText)"></span>
                                 </div>
-                                <span class="text-gray-400 dark:text-gray-500 font-medium text-[10px] shrink-0 ml-2">Drag pin on map to adjust</span>
+                                <span class="text-gray-400 dark:text-gray-500 font-medium text-[10px] shrink-0">Click map or drag pins</span>
                             </div>
                         </div>
 
@@ -702,7 +739,7 @@
                         
                         <!-- Header with Back Button -->
                         <div class="flex items-center justify-between">
-                            <button type="button" @click="bookingStep = 'find_trip'" class="px-3 py-1.5 bg-gray-100 dark:bg-white/10 hover:bg-gray-200 rounded-full text-xs font-extrabold text-gray-800 dark:text-gray-200 flex items-center gap-1 transition-all">
+                            <button type="button" @click="bookingStep = 'find_trip'; updateMapRoute({ locked: false, preserveZoom: true });" class="px-3 py-1.5 bg-gray-100 dark:bg-white/10 hover:bg-gray-200 rounded-full text-xs font-extrabold text-gray-800 dark:text-gray-200 flex items-center gap-1 transition-all cursor-pointer">
                                 ← Back
                             </button>
                             <h2 class="text-base font-black text-gray-900 dark:text-white">Choose a ride</h2>
@@ -1081,6 +1118,30 @@
                             </div>
                         </div>
 
+                        <!-- 4-Digit Secure Ride Start PIN Card -->
+                        <div x-show="startPin && !['in_progress', 'completed'].includes(rideLifecycleStatus)"
+                             style="display: none;"
+                             class="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-400/10 to-transparent border border-amber-400/50 dark:border-amber-500/30 flex items-center justify-between gap-3 shadow-xs">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="text-xs">🛡️</span>
+                                    <span class="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">4-Digit Ride Start PIN</span>
+                                </div>
+                                <p class="text-[11px] text-gray-600 dark:text-gray-300 font-medium mt-0.5 leading-snug">
+                                    Share this PIN with your driver upon arrival to start the trip.
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <span class="px-3 py-1.5 rounded-xl bg-slate-950 text-amber-400 font-mono font-black text-lg tracking-[0.25em] border border-amber-400/40 select-all" x-text="startPin"></span>
+                                <button type="button" @click="copyStartPin()"
+                                        class="w-9 h-9 rounded-xl bg-white dark:bg-white/10 hover:bg-gray-100 dark:hover:bg-white/20 border border-gray-200 dark:border-white/10 text-xs font-bold flex items-center justify-center cursor-pointer transition-colors"
+                                        title="Copy Start PIN"
+                                        aria-label="Copy Start PIN">
+                                    <span x-text="pinCopied ? '✓' : '📋'"></span>
+                                </button>
+                            </div>
+                        </div>
+
                         <!-- Driver Info Card -->
                         <div class="flex items-center gap-4 bg-gray-50 dark:bg-[#1a1a1a] p-4 rounded-2xl border border-gray-200 dark:border-white/10">
                             <div class="w-14 h-14 rounded-full bg-black text-white dark:bg-white dark:text-black font-black text-xl flex items-center justify-center shrink-0 shadow-md">
@@ -1189,14 +1250,25 @@
                 <div class="w-full md:flex-1 h-[550px] md:h-[680px] lg:h-[720px] bg-gray-100 dark:bg-[#181818] rounded-[24px] border border-gray-200 dark:border-white/10 overflow-hidden relative shadow-md md:sticky md:top-24">
                     <div id="map" style="width: 100%; height: 100%; min-height: 450px; display: block;" class="relative z-0"></div>
 
-                    <!-- Floating Map Control: Locate Me Button -->
-                    <div class="absolute bottom-6 right-6 z-[1000] flex flex-col gap-2">
+                    <!-- Floating Map Controls: Fit Route & Locate Me (positioned cleanly above Google Maps zoom buttons) -->
+                    <div class="absolute bottom-28 right-3 z-[1000] flex flex-col gap-2">
+                        <button type="button"
+                                x-show="(pickupLat && dropoffLat) || driverLat"
+                                style="display: none;"
+                                @click="fitMapToRoute()"
+                                title="Fit route and all pins"
+                                aria-label="Fit route and all pins"
+                                class="w-11 h-11 bg-white dark:bg-[#1f1f1f] hover:bg-gray-50 dark:hover:bg-[#2a2a2a] text-gray-800 dark:text-white rounded-2xl shadow-xl border border-gray-200 dark:border-white/10 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer">
+                            <span class="text-lg">🗺️</span>
+                        </button>
                         <button type="button" 
+                                x-show="bookingStep === 'find_trip'"
                                 @click="useCurrentLocation()" 
                                 :disabled="isDetectingLocation"
                                 :title="isDetectingLocation ? 'Locating exact GPS...' : 'Locate my position accurately'"
-                                class="w-12 h-12 bg-white dark:bg-[#1f1f1f] hover:bg-gray-50 dark:hover:bg-[#2a2a2a] text-gray-800 dark:text-white rounded-2xl shadow-xl border border-gray-200 dark:border-white/10 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer disabled:opacity-50">
-                            <span x-show="!isDetectingLocation" class="text-xl">🎯</span>
+                                aria-label="Locate my position accurately"
+                                class="w-11 h-11 bg-white dark:bg-[#1f1f1f] hover:bg-gray-50 dark:hover:bg-[#2a2a2a] text-gray-800 dark:text-white rounded-2xl shadow-xl border border-gray-200 dark:border-white/10 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer disabled:opacity-50">
+                            <span x-show="!isDetectingLocation" class="text-lg">🎯</span>
                             <svg x-show="isDetectingLocation" class="animate-spin h-5 w-5 text-emerald-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
@@ -1236,11 +1308,26 @@
                         </div>
                     </div>
 
-                    <!-- Floating Map Guide / Hint Badge (Booking Stage) -->
-                    <div x-show="bookingStep === 'find_trip'" class="absolute top-4 left-4 z-[1000] pointer-events-none">
-                        <div class="bg-white/95 dark:bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-gray-200/60 dark:border-white/10 shadow-lg text-[11px] font-extrabold text-gray-800 dark:text-gray-200 flex items-center gap-1.5">
-                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                            <span>Click map or drag pin to adjust pickup</span>
+                    <!-- Floating Interactive Map Pin-Drop Mode Selector (Booking Stage) -->
+                    <div x-show="bookingStep === 'find_trip'" class="absolute top-4 left-4 right-4 z-[1000] pointer-events-none flex flex-wrap items-center gap-2">
+                        <div class="pointer-events-auto inline-flex items-center p-1 rounded-full bg-white/95 dark:bg-black/90 backdrop-blur-md border border-gray-200/80 dark:border-white/15 shadow-lg">
+                            <button type="button"
+                                    @click="activatePinMode('pickup')"
+                                    class="px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-all flex items-center gap-1.5 cursor-pointer"
+                                    :class="mapPinMode === 'pickup' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10'">
+                                <span class="w-2 h-2 rounded-full" :class="mapPinMode === 'pickup' ? 'bg-white animate-pulse' : 'bg-emerald-500'"></span>
+                                <span>Drop Pickup Pin</span>
+                            </button>
+                            <button type="button"
+                                    @click="activatePinMode('dropoff')"
+                                    class="px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-all flex items-center gap-1.5 cursor-pointer"
+                                    :class="mapPinMode === 'dropoff' ? 'bg-rose-600 text-white shadow-sm' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10'">
+                                <span class="w-2 h-2 rounded-[2px]" :class="mapPinMode === 'dropoff' ? 'bg-white animate-pulse' : 'bg-rose-500'"></span>
+                                <span>Drop Destination Pin</span>
+                            </button>
+                        </div>
+                        <div class="bg-white/90 dark:bg-black/80 backdrop-blur-md px-3 py-1.5 rounded-full border border-gray-200/60 dark:border-white/10 shadow-md text-[11px] font-bold text-gray-700 dark:text-gray-200">
+                            <span x-text="mapPinMode === 'dropoff' ? 'Click map to set destination · Drag either pin' : 'Click map to set pickup · Drag either pin'"></span>
                         </div>
                     </div>
                 </div>
@@ -1829,7 +1916,46 @@
                 userAccuracy: null,
                 isDetectingLocation: false,
                 locationAccuracyText: '',
+                dropoffAccuracyText: '',
+                mapPinMode: 'pickup', // 'pickup' | 'dropoff'
+                pickupManuallySet: false,
+                pickupReverseSeq: 0,
+                dropoffReverseSeq: 0,
+                startPin: '',
+                pinCopied: false,
                 copiedTrackingLink: false,
+
+                activatePinMode(mode) {
+                    if (this.bookingStep !== 'find_trip') return;
+                    this.mapPinMode = mode === 'dropoff' ? 'dropoff' : 'pickup';
+                    this.showPickupSuggestions = false;
+                    this.showDropoffSuggestions = false;
+                    window.dispatchEvent(new CustomEvent('map-pin-mode-changed', {
+                        detail: { mode: this.mapPinMode }
+                    }));
+                    if (window.innerWidth < 768) {
+                        const mapEl = document.getElementById('map');
+                        if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                },
+
+                fitMapToRoute() {
+                    window.dispatchEvent(new CustomEvent('fit-ride-map'));
+                },
+
+                copyStartPin() {
+                    if (!this.startPin) return;
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(this.startPin).then(() => {
+                            this.pinCopied = true;
+                            setTimeout(() => { this.pinCopied = false; }, 2500);
+                        }).catch(() => {
+                            this.fallbackCopyTrackingLink(this.startPin);
+                        });
+                    } else {
+                        this.fallbackCopyTrackingLink(this.startPin);
+                    }
+                },
 
                 get trackingUrl() {
                     return this.currentRideId ? `${window.location.origin}/ride/track/${this.currentRideId}` : '';
@@ -1900,12 +2026,17 @@
                     if (this.pollTimer) clearInterval(this.pollTimer);
                     if (this.countdownInterval) clearInterval(this.countdownInterval);
                     this.currentRideId = null;
+                    this.startPin = '';
+                    this.driverLat = null;
+                    this.driverLng = null;
                     localStorage.removeItem('rmc_active_ride_id');
                     this.cancelReason = '';
                     this.bookingStep = 'find_trip';
+                    window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                    this.updateMapRoute();
                 },
 
-                init() {
+                async init() {
                     if (this.categories && this.categories.length > 0) {
                         this.vehicle_type = this.categories[0].name;
                         this.selectedFare = this.categories[0].fare_formatted;
@@ -1913,8 +2044,12 @@
                     this.fetchSavedLocations();
                     this.fetchSavedCards();
                     this.initScheduleDefaults();
-                    this.initUserLocation();
-                    this.checkForActiveRide();
+                    this.bindMapPinListeners();
+
+                    const resumed = await this.checkForActiveRide();
+                    if (!resumed) {
+                        this.initUserLocation();
+                    }
 
                     window.addEventListener('resume-ride-map', (evt) => {
                         const rId = evt?.detail?.rideId;
@@ -1944,7 +2079,7 @@
                 async checkForActiveRide(specificRideId = null) {
                     const urlParams = new URLSearchParams(window.location.search);
                     const resumeId = specificRideId || urlParams.get('resume') || localStorage.getItem('rmc_active_ride_id');
-                    if (!resumeId) return;
+                    if (!resumeId) return false;
 
                     try {
                         const res = await fetch(`/api/ride/${resumeId}/status`);
@@ -1953,6 +2088,7 @@
                             if (['pending', 'accepted', 'en_route', 'arrived', 'in_progress'].includes(data.status)) {
                                 this.currentRideId = resumeId;
                                 localStorage.setItem('rmc_active_ride_id', resumeId);
+                                this.startPin = data.start_pin || data.otp || data.pin || '';
                                 if (data.pickup) this.pickup = data.pickup;
                                 if (data.dropoff) this.dropoff = data.dropoff;
                                 if (data.pickup_lat && data.pickup_lng) {
@@ -1962,13 +2098,6 @@
                                 if (data.dropoff_lat && data.dropoff_lng) {
                                     this.dropoffLat = parseFloat(data.dropoff_lat);
                                     this.dropoffLng = parseFloat(data.dropoff_lng);
-                                }
-                                if (this.pickupLat && this.pickupLng && this.dropoffLat && this.dropoffLng) {
-                                    setTimeout(() => {
-                                        if (typeof this.updateMapRoute === 'function') {
-                                            this.updateMapRoute();
-                                        }
-                                    }, 400);
                                 }
                                 if (data.driver || data.driver_name || data.driver_phone) {
                                     this.driverName = (data.driver && data.driver.name) || data.driver_name || 'Driver';
@@ -1986,10 +2115,15 @@
                                         this.startCountdown();
                                     }
                                 }
+                                if (this.pickupLat && this.pickupLng) {
+                                    this.updateMapRoute({ locked: true });
+                                }
                                 this.updateLiveTrackingState(data);
                                 this.startRideStatusPolling(resumeId);
+                                return true;
                             } else if (data.status === 'cancelled') {
                                 this.currentRideId = null;
+                                this.startPin = '';
                                 this.rideLifecycleStatus = 'cancelled';
                                 try {
                                     localStorage.removeItem('rmc_active_ride_id');
@@ -1997,22 +2131,39 @@
                                 } catch(e) {}
                                 this.cancelReason = data.cancellation_reason || 'This ride request was cancelled.';
                                 this.bookingStep = 'find_trip';
+                                window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                                return false;
                             } else if (data.status === 'completed') {
                                 this.currentRideId = null;
+                                this.startPin = '';
                                 this.rideLifecycleStatus = 'completed';
                                 try {
                                     localStorage.removeItem('rmc_active_ride_id');
                                     sessionStorage.removeItem('rmc_active_ride_id');
                                 } catch(e) {}
                                 this.bookingStep = 'find_trip';
+                                window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                                return false;
                             }
                         }
                     } catch(e) {}
+                    return false;
                 },
 
                 updateLiveTrackingState(data) {
                     if (!data) return;
                     this.rideLifecycleStatus = data.status || '';
+                    if (data.start_pin || data.otp || data.pin) {
+                        this.startPin = data.start_pin || data.otp || data.pin;
+                    }
+                    if (data.pickup_lat && data.pickup_lng && (!this.pickupLat || !this.pickupLng)) {
+                        this.pickupLat = parseFloat(data.pickup_lat);
+                        this.pickupLng = parseFloat(data.pickup_lng);
+                    }
+                    if (data.dropoff_lat && data.dropoff_lng && (!this.dropoffLat || !this.dropoffLng)) {
+                        this.dropoffLat = parseFloat(data.dropoff_lat);
+                        this.dropoffLng = parseFloat(data.dropoff_lng);
+                    }
                     if (data.live_eta) {
                         this.liveEta = data.live_eta;
                         this.etaMinutes = data.live_eta.eta_minutes;
@@ -2071,7 +2222,32 @@
                                 if (typeof sData.remaining_seconds === 'number' && this.bookingStep === 'finding_driver') {
                                     this.remainingSeconds = sData.remaining_seconds;
                                 }
-                                if (['accepted', 'en_route', 'arrived', 'in_progress', 'completed'].includes(sData.status) || sData.driver || sData.driver_name) {
+                                if (sData.status === 'completed') {
+                                    clearInterval(this.pollTimer);
+                                    if (this.countdownInterval) clearInterval(this.countdownInterval);
+                                    this.currentRideId = null;
+                                    this.startPin = '';
+                                    this.rideLifecycleStatus = 'completed';
+                                    try {
+                                        localStorage.removeItem('rmc_active_ride_id');
+                                        sessionStorage.removeItem('rmc_active_ride_id');
+                                    } catch(e) {}
+                                    window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                                    this.bookingStep = 'completed';
+                                } else if (sData.status === 'cancelled' || sData.is_expired) {
+                                    clearInterval(this.pollTimer);
+                                    if (this.countdownInterval) clearInterval(this.countdownInterval);
+                                    this.currentRideId = null;
+                                    this.startPin = '';
+                                    this.rideLifecycleStatus = 'cancelled';
+                                    try {
+                                        localStorage.removeItem('rmc_active_ride_id');
+                                        sessionStorage.removeItem('rmc_active_ride_id');
+                                    } catch(e) {}
+                                    this.cancelReason = sData.cancellation_reason || 'No nearby driver accepted the ride within the waiting period.';
+                                    window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                                    this.bookingStep = 'cancelled';
+                                } else if (['accepted', 'en_route', 'arrived', 'in_progress'].includes(sData.status) || sData.driver || sData.driver_name) {
                                     if (this.countdownInterval) clearInterval(this.countdownInterval);
                                     this.driverName = (sData.driver && sData.driver.name) || sData.driver_name || this.driverName || 'Driver';
                                     this.driverPlate = (sData.driver && sData.driver.vehicle_plate) || sData.driver_plate || this.driverPlate || 'REG-8899';
@@ -2081,27 +2257,6 @@
                                     this.driverWhatsapp = (sData.driver && sData.driver.whatsapp) || sData.driver_whatsapp || this.driverWhatsapp || ('https://wa.me/' + this.driverPhone.replace(/[^0-9]/g, ''));
                                     this.bookingStep = 'driver_assigned';
                                     this.updateLiveTrackingState(sData);
-                                } else if (sData.status === 'completed') {
-                                    clearInterval(this.pollTimer);
-                                    if (this.countdownInterval) clearInterval(this.countdownInterval);
-                                    this.currentRideId = null;
-                                    this.rideLifecycleStatus = 'completed';
-                                    try {
-                                        localStorage.removeItem('rmc_active_ride_id');
-                                        sessionStorage.removeItem('rmc_active_ride_id');
-                                    } catch(e) {}
-                                    this.bookingStep = 'completed';
-                                } else if (sData.status === 'cancelled' || sData.is_expired) {
-                                    clearInterval(this.pollTimer);
-                                    if (this.countdownInterval) clearInterval(this.countdownInterval);
-                                    this.currentRideId = null;
-                                    this.rideLifecycleStatus = 'cancelled';
-                                    try {
-                                        localStorage.removeItem('rmc_active_ride_id');
-                                        sessionStorage.removeItem('rmc_active_ride_id');
-                                    } catch(e) {}
-                                    this.cancelReason = sData.cancellation_reason || 'No nearby driver accepted the ride within the waiting period.';
-                                    this.bookingStep = 'cancelled';
                                 }
                             }
                         } catch(err) {}
@@ -2202,19 +2357,32 @@
                     this.showRiderDropdown = false;
                 },
 
-                initUserLocation() {
+                bindMapPinListeners() {
                     window.addEventListener('map-clicked', async (e) => {
-                        await this.setPickupFromCoordinates(e.detail.lat, e.detail.lng, 'Pinned on map');
+                        if (this.bookingStep !== 'find_trip') return;
+                        if (this.mapPinMode === 'dropoff') {
+                            await this.setDropoffFromCoordinates(e.detail.lat, e.detail.lng, 'Destination pinned on map', { preserveZoom: true });
+                        } else {
+                            await this.setPickupFromCoordinates(e.detail.lat, e.detail.lng, 'Pickup pinned on map', { manual: true, preserveZoom: true });
+                        }
                     });
 
                     window.addEventListener('map-pickup-dragged', async (e) => {
-                        await this.setPickupFromCoordinates(e.detail.lat, e.detail.lng, 'Pin adjusted');
+                        if (this.bookingStep !== 'find_trip') return;
+                        await this.setPickupFromCoordinates(e.detail.lat, e.detail.lng, 'Pickup pin adjusted', { manual: true, preserveZoom: true });
                     });
 
+                    window.addEventListener('map-dropoff-dragged', async (e) => {
+                        if (this.bookingStep !== 'find_trip') return;
+                        await this.setDropoffFromCoordinates(e.detail.lat, e.detail.lng, 'Destination pin adjusted', { preserveZoom: true });
+                    });
+                },
+
+                initUserLocation() {
                     // Detect location automatically on load (GPS with fast IP fallback)
                     let locatedOnLoad = false;
                     const fallbackIpOnLoad = async () => {
-                        if (locatedOnLoad) return;
+                        if (locatedOnLoad || this.currentRideId || this.bookingStep !== 'find_trip') return;
                         try {
                             let lat = null, lng = null, cityName = 'Network';
                             try {
@@ -2239,7 +2407,7 @@
                                 } catch (e2) {}
                             }
 
-                            if (!isNaN(lat) && !isNaN(lng) && lat && !locatedOnLoad) {
+                            if (!isNaN(lat) && !isNaN(lng) && lat && !locatedOnLoad && !this.currentRideId && this.bookingStep === 'find_trip') {
                                 locatedOnLoad = true;
                                 this.userLat = lat;
                                 this.userLng = lng;
@@ -2247,8 +2415,8 @@
                                 window.dispatchEvent(new CustomEvent('map-user-located', {
                                     detail: { lat, lng, accuracy: 5000, flyTo: false }
                                 }));
-                                if (!this.pickup || this.pickup.trim() === '') {
-                                    await this.setPickupFromCoordinates(lat, lng, `Approximate location (${cityName})`);
+                                if (!this.pickupManuallySet && (!this.pickup || this.pickup.trim() === '')) {
+                                    await this.setPickupFromCoordinates(lat, lng, `Approximate location (${cityName})`, { manual: false });
                                 }
                             }
                         } catch (e) {
@@ -2262,6 +2430,7 @@
 
                         navigator.geolocation.getCurrentPosition(
                             async (pos) => {
+                                if (this.currentRideId || this.bookingStep !== 'find_trip') return;
                                 locatedOnLoad = true;
                                 const lat = pos.coords.latitude;
                                 const lng = pos.coords.longitude;
@@ -2270,11 +2439,13 @@
                                 this.userLng = lng;
                                 this.userAccuracy = accuracy;
 
+                                if (this.pickupManuallySet) return;
+
                                 window.dispatchEvent(new CustomEvent('map-user-located', {
                                     detail: { lat, lng, accuracy, flyTo: true }
                                 }));
 
-                                await this.setPickupFromCoordinates(lat, lng, `GPS Accurate (±${accuracy}m)`);
+                                await this.setPickupFromCoordinates(lat, lng, `GPS Accurate (±${accuracy}m)`, { manual: false });
                             },
                             async (err) => {
                                 console.warn('Browser GPS not available on load, using IP fallback:', err);
@@ -2345,31 +2516,85 @@
                     }
                 },
 
-                async setPickupFromCoordinates(lat, lng, accuracyText = 'Selected on map') {
-                    this.pickupLat = lat;
-                    this.pickupLng = lng;
-                    this.locationAccuracyText = accuracyText;
+                async setPickupFromCoordinates(lat, lng, accuracyText = 'Selected on map', options = {}) {
+                    const numLat = parseFloat(lat);
+                    const numLng = parseFloat(lng);
+                    if (isNaN(numLat) || isNaN(numLng)) return;
 
+                    this.pickupLat = numLat;
+                    this.pickupLng = numLng;
+                    if (options.manual !== false) {
+                        this.pickupManuallySet = true;
+                    }
+                    this.locationAccuracyText = accuracyText;
+                    this.showPickupSuggestions = false;
+                    if (!this.pickup || this.pickup.trim() === '') {
+                        this.pickup = 'Locating pickup address...';
+                    }
+
+                    // Render pin immediately (0ms latency) before reverse geocoding completes
+                    this.updateMapRoute({ preserveZoom: !!options.preserveZoom });
+
+                    const seq = ++this.pickupReverseSeq;
                     try {
-                        const res = await fetch(`/api/places/reverse?lat=${lat}&lng=${lng}`);
+                        const res = await fetch(`/api/places/reverse?lat=${numLat}&lng=${numLng}`);
+                        if (seq !== this.pickupReverseSeq) return;
                         if (res.ok) {
                             const data = await res.json();
+                            if (seq !== this.pickupReverseSeq) return;
                             if (data.success && data.place) {
-                                this.pickup = data.place.formatted_address || data.place.name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                                this.pickup = data.place.formatted_address || data.place.name || `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
                             } else {
-                                this.pickup = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                                this.pickup = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
                             }
                         } else {
-                            this.pickup = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                            this.pickup = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
                         }
                     } catch (e) {
-                        this.pickup = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                        if (seq !== this.pickupReverseSeq) return;
+                        this.pickup = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
                     }
-                    this.showPickupSuggestions = false;
-                    this.updateMapRoute();
+                },
+
+                async setDropoffFromCoordinates(lat, lng, accuracyText = 'Destination pinned on map', options = {}) {
+                    const numLat = parseFloat(lat);
+                    const numLng = parseFloat(lng);
+                    if (isNaN(numLat) || isNaN(numLng)) return;
+
+                    this.dropoffLat = numLat;
+                    this.dropoffLng = numLng;
+                    this.dropoffAccuracyText = accuracyText;
+                    this.showDropoffSuggestions = false;
+                    if (!this.dropoff || this.dropoff.trim() === '') {
+                        this.dropoff = 'Locating destination address...';
+                    }
+
+                    // Render pin immediately (0ms latency) before reverse geocoding completes
+                    this.updateMapRoute({ preserveZoom: !!options.preserveZoom });
+
+                    const seq = ++this.dropoffReverseSeq;
+                    try {
+                        const res = await fetch(`/api/places/reverse?lat=${numLat}&lng=${numLng}`);
+                        if (seq !== this.dropoffReverseSeq) return;
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (seq !== this.dropoffReverseSeq) return;
+                            if (data.success && data.place) {
+                                this.dropoff = data.place.formatted_address || data.place.name || `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
+                            } else {
+                                this.dropoff = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
+                            }
+                        } else {
+                            this.dropoff = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
+                        }
+                    } catch (e) {
+                        if (seq !== this.dropoffReverseSeq) return;
+                        this.dropoff = `${numLat.toFixed(5)}, ${numLng.toFixed(5)}`;
+                    }
                 },
 
                 onPickupInput() {
+                    this.pickupManuallySet = true;
                     if (this.pickupLat !== null || this.pickupLng !== null) {
                         this.pickupLat = null;
                         this.pickupLng = null;
@@ -2414,6 +2639,7 @@
                             if (res.ok) {
                                 const data = await res.json();
                                 if (data.success && data.place) {
+                                    this.pickupManuallySet = true;
                                     this.pickupLat = parseFloat(data.place.lat);
                                     this.pickupLng = parseFloat(data.place.lng);
                                     this.locationAccuracyText = 'Matched address';
@@ -2427,6 +2653,7 @@
 
                 async selectPickupSuggestion(item) {
                     this.pickup = item.main_text || item.description;
+                    this.pickupManuallySet = true;
                     this.showPickupSuggestions = false;
                     this.locationAccuracyText = 'Selected from search';
 
@@ -2460,6 +2687,7 @@
                     if (this.dropoffLat !== null || this.dropoffLng !== null) {
                         this.dropoffLat = null;
                         this.dropoffLng = null;
+                        this.dropoffAccuracyText = '';
                         this.updateMapRoute();
                     }
                     this.searchDropoffLocation();
@@ -2612,21 +2840,28 @@
                     this.updateMapRoute();
                 },
 
-                updateMapRoute() {
+                updateMapRoute(options = {}) {
                     const waypoints = [];
                     if (this.pickupLat && this.pickupLng) {
-                        waypoints.push({ label: 'Pickup', lat: this.pickupLat, lng: this.pickupLng, type: 'pickup' });
+                        waypoints.push({ label: 'Pickup', lat: parseFloat(this.pickupLat), lng: parseFloat(this.pickupLng), type: 'pickup' });
                     }
                     this.stops.forEach((s, i) => {
                         if (s.lat && s.lng) {
-                            waypoints.push({ label: `Stop ${i + 1}`, lat: s.lat, lng: s.lng, type: 'stop' });
+                            waypoints.push({ label: `Stop ${i + 1}`, lat: parseFloat(s.lat), lng: parseFloat(s.lng), type: 'stop' });
                         }
                     });
                     if (this.dropoffLat && this.dropoffLng) {
-                        waypoints.push({ label: 'Destination', lat: this.dropoffLat, lng: this.dropoffLng, type: 'dropoff' });
+                        waypoints.push({ label: 'Destination', lat: parseFloat(this.dropoffLat), lng: parseFloat(this.dropoffLng), type: 'dropoff' });
                     }
 
-                    window.dispatchEvent(new CustomEvent('update-ride-route', { detail: { waypoints } }));
+                    const locked = typeof options.locked === 'boolean' ? options.locked : (this.bookingStep !== 'find_trip');
+                    window.dispatchEvent(new CustomEvent('update-ride-route', {
+                        detail: {
+                            waypoints,
+                            locked,
+                            preserveZoom: !!options.preserveZoom
+                        }
+                    }));
 
                     let totalDist = 0;
                     for (let i = 0; i < waypoints.length - 1; i++) {
@@ -3057,6 +3292,7 @@
                         return;
                     }
                     this.bookingStep = 'choose_ride';
+                    this.updateMapRoute({ locked: true, preserveZoom: true });
                 },
                 async submitBooking() {
                     this.isAuthorizingPayment = true;
@@ -3159,10 +3395,12 @@
                                 // Payment hold authorized! Transition immediately to finding driver
                                 if (confirmRes.ok && confirmData.success) {
                                     this.bookingStep = 'finding_driver';
+                                    if (data.start_pin || confirmData.start_pin) this.startPin = data.start_pin || confirmData.start_pin;
                                     this.remainingSeconds = data.remaining_seconds || (this.waitingMinutes * 60);
                                     this.waitingMinutes = data.waiting_time_minutes || 5;
                                     this.startCountdown();
                                     this.isAuthorizingPayment = false;
+                                    this.updateMapRoute({ locked: true });
                                     this.startRideStatusPolling(data.ride_id);
                                     return;
                                 }
@@ -3183,10 +3421,12 @@
                             }
 
                             this.bookingStep = 'finding_driver';
+                            if (data.start_pin) this.startPin = data.start_pin;
                             this.remainingSeconds = data.remaining_seconds || (this.waitingMinutes * 60);
                             this.waitingMinutes = data.waiting_time_minutes || 5;
                             this.startCountdown();
                             this.isAuthorizingPayment = false;
+                            this.updateMapRoute({ locked: true });
                             this.startRideStatusPolling(data.ride_id);
                         } else if (data.ride_id) {
                             this.currentRideId = data.ride_id;
@@ -3196,10 +3436,12 @@
                                 return;
                             }
                             this.bookingStep = 'finding_driver';
+                            if (data.start_pin) this.startPin = data.start_pin;
                             this.remainingSeconds = data.remaining_seconds || (this.waitingMinutes * 60);
                             this.waitingMinutes = data.waiting_time_minutes || 5;
                             this.startCountdown();
                             this.isAuthorizingPayment = false;
+                            this.updateMapRoute({ locked: true });
                             this.startRideStatusPolling(data.ride_id);
                         }
                     } catch (e) {
@@ -3235,7 +3477,12 @@
                         }).catch(() => {});
                     }
                     window.dispatchEvent(new CustomEvent('active-ride-cancelled'));
+                    window.dispatchEvent(new CustomEvent('clear-live-tracking'));
+                    this.startPin = '';
+                    this.driverLat = null;
+                    this.driverLng = null;
                     this.bookingStep = 'find_trip';
+                    this.updateMapRoute();
                 },
 
                 callDriverDirect(e) {
@@ -3298,6 +3545,14 @@
         let lastCenterCoords = [28.6139, 77.2090];
         let lastUserLocationData = null;
         let lastRouteWaypoints = null;
+        let lastRouteOptions = { locked: false, preserveZoom: false };
+        let lastLiveDriverData = null;
+        let lastLiveStage = null;
+        let lastDirectionsOrigin = null;
+        let lastDirectionsTargetKey = null;
+        let gDirectionsService = null;
+        let gRouteDirectionsSeq = 0;
+        let gLiveDirectionsSeq = 0;
 
         // Leaflet layers
         let lDriverMarkers = [];
@@ -3316,6 +3571,81 @@
         let gBeaconMarker = null;
         let gRoutePolyline = null;
         let gWaypointsMarkers = [];
+
+        const nearbyCarSvg = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+            <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 34 34">
+                <circle cx="17" cy="17" r="16" fill="#111827" stroke="#ffffff" stroke-width="2"/>
+                <text x="17" y="21" font-size="15" text-anchor="middle" dominant-baseline="central">🚗</text>
+            </svg>
+        `);
+
+        function createGooglePinSvg(emoji, color) {
+            return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+                <svg xmlns="http://www.w3.org/2000/svg" width="38" height="44" viewBox="0 0 38 44">
+                    <path d="M19 0C8.51 0 0 8.51 0 19c0 13.3 19 25 19 25s19-11.7 19-25C38 8.51 29.49 0 19 0z" fill="${color}" stroke="#ffffff" stroke-width="1.5"/>
+                    <circle cx="19" cy="19" r="13.5" fill="#ffffff"/>
+                    <text x="19" y="23" font-size="14" text-anchor="middle" dominant-baseline="central">${emoji}</text>
+                </svg>
+            `);
+        }
+
+        function haversineMeters(lat1, lng1, lat2, lng2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLng = (lng2 - lng1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function fitGoogleBoundsCapped(bounds, padding = { top: 75, right: 65, bottom: 75, left: 65 }, maxZoom = 16) {
+            if (!gMapInstance || !bounds || bounds.isEmpty()) return;
+            gMapInstance.fitBounds(bounds, padding);
+            google.maps.event.addListenerOnce(gMapInstance, 'bounds_changed', function() {
+                if (gMapInstance && gMapInstance.getZoom() > maxZoom) {
+                    gMapInstance.setZoom(maxZoom);
+                }
+            });
+        }
+
+        function updateNearbyDriversGoogle(centerLat, centerLng) {
+            if (!gMapInstance || typeof google === 'undefined' || !google.maps) return;
+            if (lastLiveDriverData || lastRouteOptions.locked) return;
+            gDriverMarkers.forEach(m => m.setMap(null));
+            gDriverMarkers = [];
+            for (let i = 0; i < 5; i++) {
+                const offsetLat = (Math.random() - 0.5) * 0.025;
+                const offsetLng = (Math.random() - 0.5) * 0.025;
+                const m = new google.maps.Marker({
+                    position: { lat: Number(centerLat) + offsetLat, lng: Number(centerLng) + offsetLng },
+                    map: gMapInstance,
+                    clickable: false,
+                    icon: {
+                        url: nearbyCarSvg,
+                        scaledSize: new google.maps.Size(34, 34),
+                        anchor: new google.maps.Point(17, 17)
+                    },
+                    title: "Available Driver"
+                });
+                gDriverMarkers.push(m);
+            }
+        }
+
+        function clearNearbyAndBeaconGoogle() {
+            gDriverMarkers.forEach(m => m.setMap(null));
+            gDriverMarkers = [];
+            if (gBeaconMarker) { gBeaconMarker.setMap(null); gBeaconMarker = null; }
+            if (gAccuracyCircle) { gAccuracyCircle.setMap(null); gAccuracyCircle = null; }
+        }
+
+        function clearNearbyAndBeaconLeaflet() {
+            if (!lMapInstance) return;
+            lDriverMarkers.forEach(m => lMapInstance.removeLayer(m));
+            lDriverMarkers = [];
+            if (lBeaconMarker) { lMapInstance.removeLayer(lBeaconMarker); lBeaconMarker = null; }
+            if (lAccuracyCircle) { lMapInstance.removeLayer(lAccuracyCircle); lAccuracyCircle = null; }
+        }
 
         // Function to strip out Google error dialogs from DOM
         function dismissGoogleErrorDialogs() {
@@ -3351,8 +3681,6 @@
             console.error("Google Maps API auth notice received.");
         };
 
-
-
         const countryCoords = {
             'IND': [28.6139, 77.2090], // New Delhi / India
             'USA': [40.7128, -74.0060], // New York / USA
@@ -3375,7 +3703,7 @@
             const mapEl = document.getElementById('map');
             if (!mapEl) return;
 
-            if (typeof google === 'undefined' || !google.maps) {
+            if (typeof google === 'undefined' || !google.maps || typeof google.maps.Map !== 'function') {
                 setTimeout(initRideGoogleMap, 150);
                 return;
             }
@@ -3388,51 +3716,33 @@
                     streetViewControl: false,
                     fullscreenControl: false,
                     zoomControl: true,
+                    clickableIcons: false,
+                    draggableCursor: lastRouteOptions.locked ? 'grab' : 'crosshair',
                     styles: [
                         { "featureType": "poi", "elementType": "labels", "stylers": [{ "visibility": "off" }] }
                     ]
                 });
                 window.rideGoogleMap = gMapInstance;
-
-                // Car marker SVG
-                const carSvg = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
-                    <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 34 34">
-                        <circle cx="17" cy="17" r="16" fill="#111827" stroke="#ffffff" stroke-width="2"/>
-                        <text x="17" y="21" font-size="15" text-anchor="middle" dominant-baseline="central">🚗</text>
-                    </svg>
-                `);
-
-                function updateNearbyDriversGoogle(centerLat, centerLng) {
-                    gDriverMarkers.forEach(m => m.setMap(null));
-                    gDriverMarkers = [];
-                    for (let i = 0; i < 5; i++) {
-                        const offsetLat = (Math.random() - 0.5) * 0.025;
-                        const offsetLng = (Math.random() - 0.5) * 0.025;
-                        const m = new google.maps.Marker({
-                            position: { lat: centerLat + offsetLat, lng: centerLng + offsetLng },
-                            map: gMapInstance,
-                            icon: {
-                                url: carSvg,
-                                scaledSize: new google.maps.Size(34, 34),
-                                anchor: new google.maps.Point(17, 17)
-                            },
-                            title: "Available Driver"
-                        });
-                        gDriverMarkers.push(m);
-                    }
-                }
-
-                if (lastUserLocationData) {
-                    renderUserLocationGoogle(lastUserLocationData);
-                } else {
-                    updateNearbyDriversGoogle(lastCenterCoords[0], lastCenterCoords[1]);
-                }
+                gDirectionsService = typeof google.maps.DirectionsService === 'function' ? new google.maps.DirectionsService() : null;
 
                 gMapInstance.addListener('click', function(e) {
+                    if (!e || !e.latLng) return;
                     window.dispatchEvent(new CustomEvent('map-clicked', {
                         detail: { lat: e.latLng.lat(), lng: e.latLng.lng() }
                     }));
                 });
+
+                // Replay any state that arrived while Google Maps script was loading
+                if (lastRouteWaypoints && lastRouteWaypoints.length > 0) {
+                    renderRouteGoogle(lastRouteWaypoints, lastRouteOptions);
+                }
+                if (lastLiveDriverData) {
+                    renderDriverLocationGoogle(lastLiveDriverData);
+                } else if (lastUserLocationData && !lastRouteOptions.locked) {
+                    renderUserLocationGoogle(lastUserLocationData);
+                } else if (!lastRouteOptions.locked) {
+                    updateNearbyDriversGoogle(lastCenterCoords[0], lastCenterCoords[1]);
+                }
             } catch (err) {
                 console.warn("Google Maps init threw error, switching to OpenStreetMap:", err);
                 triggerLeafletFallback();
@@ -3466,13 +3776,15 @@
                     }));
                 });
 
-                updateNearbyDriversLeaflet(lastCenterCoords[0], lastCenterCoords[1]);
-
-                if (lastUserLocationData) {
-                    renderUserLocationLeaflet(lastUserLocationData);
+                if (lastRouteWaypoints && lastRouteWaypoints.length > 0) {
+                    renderRouteLeaflet(lastRouteWaypoints, lastRouteOptions);
                 }
-                if (lastRouteWaypoints) {
-                    renderRouteLeaflet(lastRouteWaypoints);
+                if (lastLiveDriverData) {
+                    renderDriverLocationLeaflet(lastLiveDriverData);
+                } else if (lastUserLocationData && !lastRouteOptions.locked) {
+                    renderUserLocationLeaflet(lastUserLocationData);
+                } else if (!lastRouteOptions.locked) {
+                    updateNearbyDriversLeaflet(lastCenterCoords[0], lastCenterCoords[1]);
                 }
 
                 setTimeout(() => { if (lMapInstance) lMapInstance.invalidateSize(); }, 250);
@@ -3482,7 +3794,7 @@
         }
 
         function updateNearbyDriversLeaflet(centerLat, centerLng) {
-            if (!lMapInstance) return;
+            if (!lMapInstance || lastLiveDriverData || lastRouteOptions.locked) return;
             lDriverMarkers.forEach(m => lMapInstance.removeLayer(m));
             lDriverMarkers = [];
             const carIcon = L.divIcon({
@@ -3494,13 +3806,13 @@
             for (let i = 0; i < 5; i++) {
                 const offsetLat = (Math.random() - 0.5) * 0.025;
                 const offsetLng = (Math.random() - 0.5) * 0.025;
-                const m = L.marker([centerLat + offsetLat, centerLng + offsetLng], { icon: carIcon }).addTo(lMapInstance);
+                const m = L.marker([centerLat + offsetLat, centerLng + offsetLng], { icon: carIcon, interactive: false }).addTo(lMapInstance);
                 lDriverMarkers.push(m);
             }
         }
 
         function renderUserLocationLeaflet({ lat, lng, accuracy, flyTo }) {
-            if (!lMapInstance) return;
+            if (!lMapInstance || lastLiveDriverData || lastRouteOptions.locked) return;
             if (flyTo) {
                 lMapInstance.flyTo([lat, lng], 16, { duration: 1.2 });
             } else {
@@ -3515,7 +3827,8 @@
                     fillColor: '#10b981',
                     fillOpacity: 0.12,
                     weight: 1.5,
-                    dashArray: '4, 4'
+                    dashArray: '4, 4',
+                    interactive: false
                 }).addTo(lMapInstance);
             }
 
@@ -3531,16 +3844,21 @@
                 iconSize: [32, 32],
                 iconAnchor: [16, 16]
             });
-            lBeaconMarker = L.marker([lat, lng], { icon: beaconIcon, zIndexOffset: 1000 })
-                .addTo(lMapInstance)
-                .bindPopup("<b>Your GPS Location</b>");
+            lBeaconMarker = L.marker([lat, lng], { icon: beaconIcon, zIndexOffset: 600, interactive: false })
+                .addTo(lMapInstance);
 
             updateNearbyDriversLeaflet(lat, lng);
         }
 
-        function renderRouteLeaflet(waypoints) {
+        function renderRouteLeaflet(waypoints, options = {}) {
             if (!lMapInstance) return;
-            if (lRoutePolyline) lMapInstance.removeLayer(lRoutePolyline);
+            const locked = !!options.locked;
+            const preserveZoom = !!options.preserveZoom;
+
+            if (lRoutePolyline) {
+                lMapInstance.removeLayer(lRoutePolyline);
+                lRoutePolyline = null;
+            }
             if (lWaypointsMarkers) {
                 lWaypointsMarkers.forEach(m => lMapInstance.removeLayer(m));
             }
@@ -3552,38 +3870,46 @@
             waypoints.forEach((wp, idx) => {
                 latLngs.push([wp.lat, wp.lng]);
                 const isPickup = wp.type === 'pickup';
-                let iconHtml = '●';
-                let bgClass = 'bg-emerald-500 text-white';
+                const isDropoff = wp.type === 'dropoff';
+                const isDraggable = !locked && (isPickup || isDropoff);
+
+                let bgClass = 'bg-emerald-600 text-white';
                 if (wp.type === 'stop') {
-                    iconHtml = `Stop ${idx}`;
                     bgClass = 'bg-amber-500 text-white font-black';
-                } else if (wp.type === 'dropoff') {
-                    iconHtml = '■';
-                    bgClass = 'bg-black text-white dark:bg-white dark:text-black';
+                } else if (isDropoff) {
+                    bgClass = 'bg-rose-600 text-white';
                 }
 
                 const icon = L.divIcon({
-                    html: `<div class="px-3 py-1.5 rounded-full ${bgClass} text-xs font-extrabold shadow-2xl border-2 border-white flex items-center justify-center gap-1.5 select-none ${isPickup ? 'cursor-grab active:cursor-grabbing hover:scale-105 transition-transform' : ''}">
-                        <span>${isPickup ? '📍' : (wp.type === 'dropoff' ? '🏁' : '🛑')}</span>
+                    html: `<div class="px-3 py-1.5 rounded-full ${bgClass} text-xs font-extrabold shadow-2xl border-2 border-white flex items-center justify-center gap-1.5 select-none ${isDraggable ? 'cursor-grab active:cursor-grabbing hover:scale-105 transition-transform' : ''}">
+                        <span>${isPickup ? '📍' : (isDropoff ? '🏁' : '🛑')}</span>
                         <span>${wp.label}</span>
-                        ${isPickup ? '<span class="text-[10px] opacity-80">(Drag)</span>' : ''}
+                        ${isDraggable ? '<span class="text-[10px] opacity-85">(Drag)</span>' : ''}
                     </div>`,
                     className: 'waypoint-marker-icon',
-                    iconSize: [120, 32],
-                    iconAnchor: [60, 16]
+                    iconSize: [130, 32],
+                    iconAnchor: [65, 16]
                 });
 
-                const marker = L.marker([wp.lat, wp.lng], { 
+                const marker = L.marker([wp.lat, wp.lng], {
                     icon,
-                    draggable: isPickup,
-                    zIndexOffset: isPickup ? 900 : 500
+                    draggable: isDraggable,
+                    zIndexOffset: isPickup ? 950 : (isDropoff ? 900 : 700)
                 }).addTo(lMapInstance);
 
-                if (isPickup) {
+                if (isPickup && isDraggable) {
                     marker.bindPopup(`<b>Pickup Location</b><br><span style="font-size:11px;color:#666;">Drag pin to fine-tune exact pickup spot</span>`);
                     marker.on('dragend', function(evt) {
                         const pos = evt.target.getLatLng();
                         window.dispatchEvent(new CustomEvent('map-pickup-dragged', {
+                            detail: { lat: pos.lat, lng: pos.lng }
+                        }));
+                    });
+                } else if (isDropoff && isDraggable) {
+                    marker.bindPopup(`<b>Destination</b><br><span style="font-size:11px;color:#666;">Drag pin to fine-tune exact drop-off spot</span>`);
+                    marker.on('dragend', function(evt) {
+                        const pos = evt.target.getLatLng();
+                        window.dispatchEvent(new CustomEvent('map-dropoff-dragged', {
                             detail: { lat: pos.lat, lng: pos.lng }
                         }));
                     });
@@ -3596,27 +3922,31 @@
 
             if (latLngs.length >= 2) {
                 lRoutePolyline = L.polyline(latLngs, {
-                    color: '#10b981',
-                    weight: 5,
-                    opacity: 0.85,
+                    color: locked ? '#64748b' : '#10b981',
+                    weight: locked ? 3 : 5,
+                    opacity: locked ? 0.55 : 0.85,
                     dashArray: '8, 8'
                 }).addTo(lMapInstance);
 
-                lMapInstance.fitBounds(lRoutePolyline.getBounds(), { padding: [60, 60], maxZoom: 16 });
-            } else if (latLngs.length === 1) {
+                if (!preserveZoom && !lastLiveDriverData) {
+                    lMapInstance.fitBounds(lRoutePolyline.getBounds(), { padding: [60, 60], maxZoom: 16 });
+                }
+            } else if (latLngs.length === 1 && !preserveZoom && !lastLiveDriverData) {
                 lMapInstance.setView(latLngs[0], 16);
             }
         }
 
         function renderUserLocationGoogle({ lat, lng, accuracy, flyTo }) {
-            if (!gMapInstance) return;
+            if (!gMapInstance || lastLiveDriverData || lastRouteOptions.locked) return;
             const pos = { lat: Number(lat), lng: Number(lng) };
             if (flyTo) {
                 gMapInstance.panTo(pos);
             } else {
                 gMapInstance.setCenter(pos);
             }
-            gMapInstance.setZoom(16);
+            if (gMapInstance.getZoom() < 14 || gMapInstance.getZoom() > 17) {
+                gMapInstance.setZoom(16);
+            }
 
             if (gAccuracyCircle) gAccuracyCircle.setMap(null);
             if (accuracy && accuracy < 10000) {
@@ -3624,10 +3954,11 @@
                     map: gMapInstance,
                     center: pos,
                     radius: Math.max(accuracy, 25),
+                    clickable: false,
                     fillColor: '#10b981',
                     fillOpacity: 0.12,
                     strokeColor: '#10b981',
-                    strokeOpacity: 0.8,
+                    strokeOpacity: 0.75,
                     strokeWeight: 1.5
                 });
             }
@@ -3642,15 +3973,203 @@
             gBeaconMarker = new google.maps.Marker({
                 position: pos,
                 map: gMapInstance,
+                clickable: false,
                 icon: {
                     url: beaconSvg,
                     scaledSize: new google.maps.Size(30, 30),
                     anchor: new google.maps.Point(15, 15)
                 },
-                zIndex: 1000,
+                zIndex: 600,
                 title: "Your GPS Location"
             });
             updateNearbyDriversGoogle(lat, lng);
+        }
+
+        function drawGoogleRouteLine(pathCoords, isLocked) {
+            if (!gMapInstance) return;
+            if (gRoutePolyline) {
+                gRoutePolyline.setMap(null);
+                gRoutePolyline = null;
+            }
+            if (!pathCoords || pathCoords.length < 2) return;
+
+            const lineSymbol = {
+                path: 'M 0,-1 0,1',
+                strokeOpacity: 0.7,
+                scale: 2.5
+            };
+
+            if (isLocked) {
+                // Subtle dashed trip-preview line while live tracking so Driver->Target stays visually prominent
+                gRoutePolyline = new google.maps.Polyline({
+                    path: pathCoords,
+                    geodesic: true,
+                    clickable: false,
+                    strokeOpacity: 0,
+                    strokeColor: '#475569',
+                    icons: [{ icon: lineSymbol, offset: '0', repeat: '12px' }],
+                    zIndex: 100,
+                    map: gMapInstance
+                });
+            } else {
+                gRoutePolyline = new google.maps.Polyline({
+                    path: pathCoords,
+                    geodesic: true,
+                    clickable: false,
+                    strokeColor: '#10b981',
+                    strokeOpacity: 0.9,
+                    strokeWeight: 5,
+                    zIndex: 200,
+                    map: gMapInstance
+                });
+            }
+        }
+
+        function renderRouteGoogle(waypoints, options = {}) {
+            if (!gMapInstance || typeof google === 'undefined' || !google.maps) return;
+            const locked = !!options.locked;
+            const preserveZoom = !!options.preserveZoom;
+
+            gMapInstance.setOptions({ draggableCursor: locked ? 'grab' : 'crosshair' });
+
+            if (gRoutePolyline) {
+                gRoutePolyline.setMap(null);
+                gRoutePolyline = null;
+            }
+            if (gWaypointsMarkers) {
+                gWaypointsMarkers.forEach(m => m.setMap(null));
+            }
+            gWaypointsMarkers = [];
+
+            if (!waypoints || waypoints.length === 0) return;
+
+            const bounds = new google.maps.LatLngBounds();
+            const pathCoordinates = [];
+
+            waypoints.forEach((wp) => {
+                const pos = { lat: Number(wp.lat), lng: Number(wp.lng) };
+                if (isNaN(pos.lat) || isNaN(pos.lng)) return;
+                pathCoordinates.push(pos);
+                bounds.extend(pos);
+
+                const isPickup = wp.type === 'pickup';
+                const isDropoff = wp.type === 'dropoff';
+                const isDraggable = !locked && (isPickup || isDropoff);
+
+                let emoji = '📍';
+                let pinColor = '#10b981';
+                if (wp.type === 'stop') {
+                    emoji = '🛑';
+                    pinColor = '#f59e0b';
+                } else if (isDropoff) {
+                    emoji = '🏁';
+                    pinColor = '#e11d48';
+                }
+
+                const marker = new google.maps.Marker({
+                    position: pos,
+                    map: gMapInstance,
+                    draggable: isDraggable,
+                    zIndex: isPickup ? 1100 : (isDropoff ? 1050 : 900),
+                    title: isDraggable
+                        ? `${wp.label || (isPickup ? 'Pickup' : 'Destination')} (Drag to adjust)`
+                        : (wp.label || (isPickup ? 'Pickup' : 'Destination')),
+                    icon: {
+                        url: createGooglePinSvg(emoji, pinColor),
+                        scaledSize: new google.maps.Size(36, 42),
+                        anchor: new google.maps.Point(18, 42)
+                    }
+                });
+
+                if (isPickup && isDraggable) {
+                    marker.addListener('dragend', function() {
+                        const newPos = marker.getPosition();
+                        window.dispatchEvent(new CustomEvent('map-pickup-dragged', {
+                            detail: { lat: newPos.lat(), lng: newPos.lng() }
+                        }));
+                    });
+                } else if (isDropoff && isDraggable) {
+                    marker.addListener('dragend', function() {
+                        const newPos = marker.getPosition();
+                        window.dispatchEvent(new CustomEvent('map-dropoff-dragged', {
+                            detail: { lat: newPos.lat(), lng: newPos.lng() }
+                        }));
+                    });
+                }
+
+                gWaypointsMarkers.push(marker);
+            });
+
+            if (pathCoordinates.length >= 2) {
+                // Draw immediate fallback path, then upgrade to road-snapped route via DirectionsService
+                drawGoogleRouteLine(pathCoordinates, locked);
+                if (!preserveZoom && !lastLiveDriverData) {
+                    fitGoogleBoundsCapped(bounds, { top: 85, right: 65, bottom: 75, left: 65 }, 16);
+                }
+
+                if (gDirectionsService) {
+                    const seq = ++gRouteDirectionsSeq;
+                    const origin = pathCoordinates[0];
+                    const destination = pathCoordinates[pathCoordinates.length - 1];
+                    const viaStops = pathCoordinates.slice(1, -1).map(pt => ({ location: pt, stopover: true }));
+                    gDirectionsService.route({
+                        origin,
+                        destination,
+                        waypoints: viaStops,
+                        travelMode: google.maps.TravelMode.DRIVING
+                    }, function(result, status) {
+                        if (seq !== gRouteDirectionsSeq) return;
+                        if (status === 'OK' && result && result.routes && result.routes[0] && result.routes[0].overview_path) {
+                            drawGoogleRouteLine(result.routes[0].overview_path, locked);
+                        }
+                    });
+                }
+            } else if (pathCoordinates.length === 1 && !preserveZoom && !lastLiveDriverData) {
+                gMapInstance.panTo(pathCoordinates[0]);
+                if (gMapInstance.getZoom() < 15 || gMapInstance.getZoom() > 17) {
+                    gMapInstance.setZoom(16);
+                }
+            }
+        }
+
+        function fitAllActivePins() {
+            if (currentMapEngine === 'leaflet') {
+                if (!lMapInstance) return;
+                const pts = [];
+                if (lastRouteWaypoints) {
+                    lastRouteWaypoints.forEach(wp => pts.push([Number(wp.lat), Number(wp.lng)]));
+                }
+                if (lastLiveDriverData && lastLiveDriverData.lat && lastLiveDriverData.lng) {
+                    pts.push([Number(lastLiveDriverData.lat), Number(lastLiveDriverData.lng)]);
+                }
+                if (pts.length >= 2) {
+                    lMapInstance.fitBounds(L.latLngBounds(pts), { padding: [65, 65], maxZoom: 16 });
+                } else if (pts.length === 1) {
+                    lMapInstance.setView(pts[0], 16);
+                }
+                return;
+            }
+            if (!gMapInstance || typeof google === 'undefined' || !google.maps) return;
+            const bounds = new google.maps.LatLngBounds();
+            let count = 0;
+            if (lastRouteWaypoints) {
+                lastRouteWaypoints.forEach(wp => {
+                    if (wp.lat && wp.lng) {
+                        bounds.extend({ lat: Number(wp.lat), lng: Number(wp.lng) });
+                        count++;
+                    }
+                });
+            }
+            if (lastLiveDriverData && lastLiveDriverData.lat && lastLiveDriverData.lng) {
+                bounds.extend({ lat: Number(lastLiveDriverData.lat), lng: Number(lastLiveDriverData.lng) });
+                count++;
+            }
+            if (count >= 2) {
+                fitGoogleBoundsCapped(bounds, { top: 85, right: 65, bottom: 75, left: 65 }, 16);
+            } else if (count === 1) {
+                gMapInstance.panTo(bounds.getCenter());
+                gMapInstance.setZoom(16);
+            }
         }
 
         // --- Common Event Handlers for both Google and Leaflet ---
@@ -3668,95 +4187,63 @@
         });
 
         window.addEventListener('update-ride-route', function(e) {
-            lastRouteWaypoints = e.detail.waypoints || [];
+            lastRouteWaypoints = (e.detail && e.detail.waypoints) ? e.detail.waypoints : [];
+            lastRouteOptions = {
+                locked: !!(e.detail && e.detail.locked),
+                preserveZoom: !!(e.detail && e.detail.preserveZoom)
+            };
 
             if (currentMapEngine === 'leaflet') {
-                renderRouteLeaflet(lastRouteWaypoints);
+                renderRouteLeaflet(lastRouteWaypoints, lastRouteOptions);
                 return;
             }
 
-            if (!gMapInstance) return;
-            if (gRoutePolyline) gRoutePolyline.setMap(null);
-            if (gWaypointsMarkers) {
-                gWaypointsMarkers.forEach(m => m.setMap(null));
+            if (gMapInstance) {
+                renderRouteGoogle(lastRouteWaypoints, lastRouteOptions);
             }
-            gWaypointsMarkers = [];
+        });
 
-            const waypoints = lastRouteWaypoints;
-            if (waypoints.length === 0) return;
+        window.addEventListener('fit-ride-map', function() {
+            fitAllActivePins();
+        });
 
-            const bounds = new google.maps.LatLngBounds();
-            const pathCoordinates = [];
+        window.addEventListener('clear-live-tracking', function() {
+            lastLiveDriverData = null;
+            lastLiveStage = null;
+            lastDirectionsOrigin = null;
+            lastDirectionsTargetKey = null;
+            lastRouteOptions.locked = false;
 
-            const createPinSvg = (emoji, color) => 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
-                <svg xmlns="http://www.w3.org/2000/svg" width="36" height="42" viewBox="0 0 36 42">
-                    <path d="M18 0C8.06 0 0 8.06 0 18c0 12.6 18 24 18 24s18-11.4 18-24c0-9.94-8.06-18-18-18z" fill="${color}"/>
-                    <circle cx="18" cy="18" r="14" fill="#ffffff"/>
-                    <text x="18" y="22" font-size="14" text-anchor="middle" dominant-baseline="central">${emoji}</text>
-                </svg>
-            `);
+            if (gLiveDriverMarker) { gLiveDriverMarker.setMap(null); gLiveDriverMarker = null; }
+            if (gLiveTrackingPolyline) { gLiveTrackingPolyline.setMap(null); gLiveTrackingPolyline = null; }
+            if (gMapInstance) { gMapInstance.setOptions({ draggableCursor: 'crosshair' }); }
 
-            waypoints.forEach((wp, idx) => {
-                const pos = { lat: wp.lat, lng: wp.lng };
-                pathCoordinates.push(pos);
-                bounds.extend(pos);
-
-                const isPickup = wp.type === 'pickup';
-                let emoji = '📍';
-                let pinColor = '#10b981';
-                if (wp.type === 'stop') {
-                    emoji = '🛑';
-                    pinColor = '#f59e0b';
-                } else if (wp.type === 'dropoff') {
-                    emoji = '🏁';
-                    pinColor = '#ef4444';
-                }
-
-                const marker = new google.maps.Marker({
-                    position: pos,
-                    map: gMapInstance,
-                    draggable: isPickup,
-                    zIndex: isPickup ? 900 : 500,
-                    title: wp.label || (isPickup ? 'Pickup' : 'Dropoff'),
-                    icon: {
-                        url: createPinSvg(emoji, pinColor),
-                        scaledSize: new google.maps.Size(34, 40),
-                        anchor: new google.maps.Point(17, 40)
-                    }
-                });
-
-                if (isPickup) {
-                    marker.addListener('dragend', function() {
-                        const newPos = marker.getPosition();
-                        window.dispatchEvent(new CustomEvent('map-pickup-dragged', {
-                            detail: { lat: newPos.lat(), lng: newPos.lng() }
-                        }));
-                    });
-                }
-
-                gWaypointsMarkers.push(marker);
-            });
-
-            if (pathCoordinates.length >= 2) {
-                gRoutePolyline = new google.maps.Polyline({
-                    path: pathCoordinates,
-                    geodesic: true,
-                    strokeColor: '#10b981',
-                    strokeOpacity: 0.85,
-                    strokeWeight: 5,
-                    map: gMapInstance
-                });
-                gMapInstance.fitBounds(bounds, { top: 60, right: 60, bottom: 60, left: 60 });
-            } else if (pathCoordinates.length === 1) {
-                gMapInstance.panTo(pathCoordinates[0]);
-                gMapInstance.setZoom(16);
+            if (lMapInstance) {
+                if (lLiveDriverMarker) { lMapInstance.removeLayer(lLiveDriverMarker); lLiveDriverMarker = null; }
+                if (lLiveTrackingPolyline) { lMapInstance.removeLayer(lLiveTrackingPolyline); lLiveTrackingPolyline = null; }
             }
         });
 
         function renderDriverLocationGoogle(detail) {
-            if (!gMapInstance) return;
+            if (!gMapInstance || typeof google === 'undefined' || !google.maps) return;
             const { lat, lng, status, driverName, pickupLat, pickupLng, dropoffLat, dropoffLng } = detail;
             const driverPos = { lat: Number(lat), lng: Number(lng) };
+            if (isNaN(driverPos.lat) || isNaN(driverPos.lng)) return;
+
+            // Clear fake nearby cars & GPS dot so live tracking map stays crisp and accurate
+            clearNearbyAndBeaconGoogle();
+
+            // Ensure both Pickup & Dropoff pins exist on the tracking map
+            if (gWaypointsMarkers.length === 0 && (pickupLat || dropoffLat)) {
+                const wps = [];
+                if (pickupLat && pickupLng) wps.push({ label: 'Pickup', lat: Number(pickupLat), lng: Number(pickupLng), type: 'pickup' });
+                if (dropoffLat && dropoffLng) wps.push({ label: 'Destination', lat: Number(dropoffLat), lng: Number(dropoffLng), type: 'dropoff' });
+                if (wps.length > 0) {
+                    lastRouteWaypoints = wps;
+                    lastRouteOptions = { locked: true, preserveZoom: true };
+                    renderRouteGoogle(wps, lastRouteOptions);
+                }
+            }
 
             const carSvg = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
                 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
@@ -3788,39 +4275,76 @@
                 gLiveDriverMarker.setPosition(driverPos);
             }
 
-            // Draw connected route polyline from moving driver to target (pickup or dropoff)
-            if (gLiveTrackingPolyline) {
+            let targetPos = null;
+            let activeColor = '#10b981';
+            let targetKey = 'none';
+
+            if (['accepted', 'en_route'].includes(status) && pickupLat && pickupLng) {
+                targetPos = { lat: Number(pickupLat), lng: Number(pickupLng) };
+                activeColor = '#10b981';
+                targetKey = `pickup_${targetPos.lat.toFixed(5)}_${targetPos.lng.toFixed(5)}`;
+            } else if (status === 'in_progress' && dropoffLat && dropoffLng) {
+                targetPos = { lat: Number(dropoffLat), lng: Number(dropoffLng) };
+                activeColor = '#f59e0b';
+                targetKey = `dropoff_${targetPos.lat.toFixed(5)}_${targetPos.lng.toFixed(5)}`;
+            }
+
+            if (targetPos) {
+                const movedEnough = !lastDirectionsOrigin
+                    || lastDirectionsTargetKey !== targetKey
+                    || haversineMeters(lastDirectionsOrigin.lat, lastDirectionsOrigin.lng, driverPos.lat, driverPos.lng) > 50;
+
+                if (movedEnough) {
+                    lastDirectionsOrigin = driverPos;
+                    lastDirectionsTargetKey = targetKey;
+
+                    const drawLiveLine = (path) => {
+                        if (gLiveTrackingPolyline) {
+                            gLiveTrackingPolyline.setMap(null);
+                            gLiveTrackingPolyline = null;
+                        }
+                        gLiveTrackingPolyline = new google.maps.Polyline({
+                            path,
+                            geodesic: true,
+                            clickable: false,
+                            strokeColor: activeColor,
+                            strokeOpacity: 0.92,
+                            strokeWeight: 5,
+                            zIndex: 400,
+                            map: gMapInstance
+                        });
+                    };
+
+                    // Immediate path, upgraded to road-snapped driving route via DirectionsService
+                    drawLiveLine([driverPos, targetPos]);
+
+                    if (gDirectionsService) {
+                        const seq = ++gLiveDirectionsSeq;
+                        gDirectionsService.route({
+                            origin: driverPos,
+                            destination: targetPos,
+                            travelMode: google.maps.TravelMode.DRIVING
+                        }, function(result, dirStatus) {
+                            if (seq !== gLiveDirectionsSeq) return;
+                            if (dirStatus === 'OK' && result && result.routes && result.routes[0] && result.routes[0].overview_path) {
+                                drawLiveLine(result.routes[0].overview_path);
+                            }
+                        });
+                    }
+                }
+            } else if (gLiveTrackingPolyline) {
                 gLiveTrackingPolyline.setMap(null);
                 gLiveTrackingPolyline = null;
             }
 
-            const bounds = new google.maps.LatLngBounds();
-            bounds.extend(driverPos);
-
-            if (['accepted', 'en_route'].includes(status) && pickupLat && pickupLng) {
-                const targetPos = { lat: Number(pickupLat), lng: Number(pickupLng) };
-                bounds.extend(targetPos);
-                gLiveTrackingPolyline = new google.maps.Polyline({
-                    path: [driverPos, targetPos],
-                    geodesic: true,
-                    strokeColor: '#10b981',
-                    strokeOpacity: 0.9,
-                    strokeWeight: 5,
-                    map: gMapInstance
-                });
-                gMapInstance.fitBounds(bounds, { top: 70, right: 70, bottom: 70, left: 70 });
-            } else if (status === 'in_progress' && dropoffLat && dropoffLng) {
-                const targetPos = { lat: Number(dropoffLat), lng: Number(dropoffLng) };
-                bounds.extend(targetPos);
-                gLiveTrackingPolyline = new google.maps.Polyline({
-                    path: [driverPos, targetPos],
-                    geodesic: true,
-                    strokeColor: '#f59e0b',
-                    strokeOpacity: 0.9,
-                    strokeWeight: 5,
-                    map: gMapInstance
-                });
-                gMapInstance.fitBounds(bounds, { top: 70, right: 70, bottom: 70, left: 70 });
+            // Reframe camera cleanly on first lock or lifecycle transition (never fighting manual user pan/zoom every 3s)
+            if (lastLiveStage !== status) {
+                lastLiveStage = status;
+                const bounds = new google.maps.LatLngBounds();
+                bounds.extend(driverPos);
+                if (pickupLat && pickupLng) bounds.extend({ lat: Number(pickupLat), lng: Number(pickupLng) });
+                if (dropoffLat && dropoffLng) bounds.extend({ lat: Number(dropoffLat), lng: Number(dropoffLng) });
+                fitGoogleBoundsCapped(bounds, { top: 85, right: 65, bottom: 75, left: 65 }, 16);
             }
         }
 
@@ -3828,6 +4352,20 @@
             if (!lMapInstance) return;
             const { lat, lng, status, driverName, pickupLat, pickupLng, dropoffLat, dropoffLng } = detail;
             const driverLatLng = [Number(lat), Number(lng)];
+            if (isNaN(driverLatLng[0]) || isNaN(driverLatLng[1])) return;
+
+            clearNearbyAndBeaconLeaflet();
+
+            if (lWaypointsMarkers.length === 0 && (pickupLat || dropoffLat)) {
+                const wps = [];
+                if (pickupLat && pickupLng) wps.push({ label: 'Pickup', lat: Number(pickupLat), lng: Number(pickupLng), type: 'pickup' });
+                if (dropoffLat && dropoffLng) wps.push({ label: 'Destination', lat: Number(dropoffLat), lng: Number(dropoffLng), type: 'dropoff' });
+                if (wps.length > 0) {
+                    lastRouteWaypoints = wps;
+                    lastRouteOptions = { locked: true, preserveZoom: true };
+                    renderRouteLeaflet(wps, lastRouteOptions);
+                }
+            }
 
             if (!lLiveDriverMarker) {
                 const driverIcon = L.divIcon({
@@ -3863,7 +4401,6 @@
                     opacity: 0.9,
                     dashArray: '10, 6'
                 }).addTo(lMapInstance);
-                lMapInstance.fitBounds(L.latLngBounds([driverLatLng, targetLatLng]), { padding: [60, 60] });
             } else if (status === 'in_progress' && dropoffLat && dropoffLng) {
                 const targetLatLng = [Number(dropoffLat), Number(dropoffLng)];
                 lLiveTrackingPolyline = L.polyline([driverLatLng, targetLatLng], {
@@ -3872,11 +4409,19 @@
                     opacity: 0.9,
                     dashArray: '10, 6'
                 }).addTo(lMapInstance);
-                lMapInstance.fitBounds(L.latLngBounds([driverLatLng, targetLatLng]), { padding: [60, 60] });
+            }
+
+            if (lastLiveStage !== status) {
+                lastLiveStage = status;
+                const pts = [driverLatLng];
+                if (pickupLat && pickupLng) pts.push([Number(pickupLat), Number(pickupLng)]);
+                if (dropoffLat && dropoffLng) pts.push([Number(dropoffLat), Number(dropoffLng)]);
+                lMapInstance.fitBounds(L.latLngBounds(pts), { padding: [65, 65], maxZoom: 16 });
             }
         }
 
         window.addEventListener('update-driver-live-location', function(e) {
+            lastLiveDriverData = e.detail;
             if (currentMapEngine === 'leaflet') {
                 renderDriverLocationLeaflet(e.detail);
                 return;
