@@ -1129,7 +1129,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
               initialCameraPosition: CameraPosition(target: initialCenter, zoom: 14.0),
               markers: _markers,
               polylines: _polylines,
-              padding: EdgeInsets.only(top: 80, bottom: isKeyboardOpen ? 160 : 360),
+              padding: EdgeInsets.only(
+                top: MediaQuery.paddingOf(context).top + 70,
+                bottom: isKeyboardOpen ? 160 : 360,
+              ),
               myLocationEnabled: true,
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
@@ -1152,7 +1155,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
               },
             ),
 
-          // Map Corner SOS Emergency Button
+          // Map Corner SOS Emergency Button (Positioned below SafeArea + profile avatar with clean spacing on Android & iOS)
           Builder(
             builder: (ctx) {
               final rideProv = Provider.of<RideProvider>(ctx);
@@ -1161,10 +1164,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
               final driverPhone = driver?['phone']?.toString();
               final driverName = driver?['name']?.toString() ?? 'Assigned Driver';
               final rideId = activeRide?['id'] as int?;
+              final topInset = MediaQuery.paddingOf(ctx).top;
 
               return Positioned(
-                right: 16,
-                top: 76,
+                right: 18,
+                top: topInset + 66,
                 child: SosFloatingButton(
                   role: 'rider',
                   rideId: rideId,
@@ -1374,16 +1378,15 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                         else
                           _buildDeliverySection(isKeyboardOpen),
 
-                        // Bottom Navigation Tab Bar (Ride, Rent, Driver, Deliver) (Hidden when keyboard open or in checkout funnel)
+                        // Bottom Navigation Tab Bar (Ride, Rent Car, Hire Driver, Deliver) (Hidden when keyboard open or in checkout funnel)
                         if (!isKeyboardOpen && (_selectedService != ServiceType.ride || _rideBookingStep == RideBookingStep.findTrip))
                           Container(
                             decoration: BoxDecoration(
                               color: const Color(0xFF0F172A),
                               border: Border(top: BorderSide(color: Colors.white.withOpacity(0.08), width: 1)),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                             child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
                               children: [
                                 _buildBottomTabItem(
                                   type: ServiceType.ride,
@@ -1391,18 +1394,21 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                                   icon: Icons.directions_car_rounded,
                                   activeColor: AppColors.primary,
                                 ),
+                                const SizedBox(width: 6),
                                 _buildBottomTabItem(
                                   type: ServiceType.rent,
-                                  label: 'Rent (Self-Drive)',
+                                  label: 'Rent Car',
                                   icon: Icons.vpn_key_rounded,
                                   activeColor: const Color(0xFF3B82F6),
                                 ),
+                                const SizedBox(width: 6),
                                 _buildBottomTabItem(
                                   type: ServiceType.driver,
-                                  label: 'Hire Chauffeur',
+                                  label: 'Hire Driver',
                                   icon: Icons.person_pin_circle_rounded,
                                   activeColor: const Color(0xFF10B981),
                                 ),
+                                const SizedBox(width: 6),
                                 _buildBottomTabItem(
                                   type: ServiceType.deliver,
                                   label: 'Deliver',
@@ -4757,7 +4763,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
             color: isSelected ? activeColor.withOpacity(0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
@@ -4768,22 +4774,34 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Icon(
                 icon,
                 color: isSelected ? activeColor : const Color(0xFF64748B),
                 size: 22,
               ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? activeColor : const Color(0xFF94A3B8),
-                  fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
-                  fontSize: 11.5,
-                  letterSpacing: isSelected ? 0.2 : 0,
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    softWrap: false,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: isSelected ? activeColor : const Color(0xFF94A3B8),
+                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                      fontSize: 11.5,
+                      height: 1.15,
+                      letterSpacing: isSelected ? 0.15 : 0,
+                    ),
+                  ),
                 ),
-                maxLines: 1,
               ),
             ],
           ),
